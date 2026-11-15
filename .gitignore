@@ -1,0 +1,16 @@
+/target/
+/dist/
+/installer/Output/
+*.dmg
+*.zip
+*.tar.gz
+*.7z
+.DS_Store
+
+Icon?
+
+# Android signing keys & credentials
+*.keystore
+*.jks
+*.key
+release.keystore

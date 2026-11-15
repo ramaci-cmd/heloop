@@ -1,0 +1,3 @@
+com.notmusic.app
+drawable ic_notification
+string app_name

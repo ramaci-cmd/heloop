@@ -1,0 +1,7 @@
+com.notmusic.app-pngs-0 C:\Users\Elang\Documents\hiress projek\android\app\build\generated\res\pngs\release
+com.notmusic.app-updated_navigation_xml-1 C:\Users\Elang\Documents\hiress projek\android\app\build\generated\updated_navigation_xml\release
+com.notmusic.app-packageReleaseResources-2 C:\Users\Elang\Documents\hiress projek\android\app\build\intermediates\incremental\release\packageReleaseResources\merged.dir
+com.notmusic.app-packageReleaseResources-3 C:\Users\Elang\Documents\hiress projek\android\app\build\intermediates\incremental\release\packageReleaseResources\stripped.dir
+com.notmusic.app-release-4 C:\Users\Elang\Documents\hiress projek\android\app\build\intermediates\merged_res\release\mergeReleaseResources
+com.notmusic.app-main-5 C:\Users\Elang\Documents\hiress projek\android\app\src\main\res
+com.notmusic.app-release-6 C:\Users\Elang\Documents\hiress projek\android\app\src\release\res

@@ -1,0 +1,2 @@
+int drawable ic_notification 0x0
+int string app_name 0x0
