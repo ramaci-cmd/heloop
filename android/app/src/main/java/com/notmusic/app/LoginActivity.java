@@ -5,11 +5,14 @@ import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -27,6 +30,9 @@ public class LoginActivity extends Activity {
     private WebView webView;
     private ProgressBar progressBar;
     private boolean completed = false;
+    private boolean isDiscord = false;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private Runnable discordPoller;
 
     @Override
     @SuppressLint("SetJavaScriptEnabled")
@@ -35,8 +41,9 @@ public class LoginActivity extends Activity {
 
         String startUrl = getIntent().getStringExtra("startUrl");
         if (startUrl == null || startUrl.isEmpty()) {
-            startUrl = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F";
+            startUrl = "https://accounts.spotify.com/en/login";
         }
+        isDiscord = startUrl.contains("discord.com");
         final String finishPrefix = getIntent().getStringExtra("finishUrlPrefix");
 
         LinearLayout root = new LinearLayout(this);
@@ -52,7 +59,13 @@ public class LoginActivity extends Activity {
         topBar.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText("Sign in to YouTube Music");
+        if (startUrl.contains("discord.com")) {
+            title.setText("Sign in to Discord");
+        } else if (startUrl.contains("google.com") || startUrl.contains("youtube.com")) {
+            title.setText("Sign in to YouTube Music");
+        } else {
+            title.setText("Sign in to Spotify");
+        }
         title.setTextColor(Color.WHITE);
         title.setTextSize(16);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
@@ -99,6 +112,32 @@ public class LoginActivity extends Activity {
         cookieManager.setAcceptCookie(true);
         cookieManager.setAcceptThirdPartyCookies(webView, true);
 
+        if (isDiscord) {
+            webView.addJavascriptInterface(new Object() {
+                @JavascriptInterface
+                public void onToken(String raw) {
+                    if (raw == null) return;
+                    final String token = raw.trim().replaceAll("^\"+|\"+$", "");
+                    if (token.length() < 20 || token.startsWith("Bot ")) return;
+                    runOnUiThread(() -> {
+                        if (!completed) {
+                            completed = true;
+                            NativeBridge.onSignInResult(true, token);
+                            finish();
+                        }
+                    });
+                }
+            }, "NotMusicDiscord");
+            discordPoller = new Runnable() {
+                @Override
+                public void run() {
+                    if (completed || webView == null) return;
+                    extractDiscordToken();
+                    handler.postDelayed(this, 600);
+                }
+            };
+        }
+
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
@@ -115,13 +154,21 @@ public class LoginActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
-                checkCookies(url, finishPrefix);
+                if (isDiscord) {
+                    injectDiscordStoragePreserve();
+                } else {
+                    checkCookies(url, finishPrefix);
+                }
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                checkCookies(url, finishPrefix);
+                if (isDiscord) {
+                    extractDiscordToken();
+                } else {
+                    checkCookies(url, finishPrefix);
+                }
             }
         });
 
@@ -129,6 +176,24 @@ public class LoginActivity extends Activity {
         setContentView(root);
 
         webView.loadUrl(startUrl);
+        if (isDiscord && discordPoller != null) {
+            handler.postDelayed(discordPoller, 800);
+        }
+    }
+
+    private void injectDiscordStoragePreserve() {
+        if (completed || webView == null) return;
+        webView.evaluateJavascript("try{window.__nm_ls=window.__nm_ls||window.localStorage;}catch(e){}", null);
+    }
+
+    private void extractDiscordToken() {
+        if (completed || webView == null) return;
+        String js = "(function(){try{if(!location.hostname.endsWith('discord.com')||location.pathname.indexOf('/login')===0)return;"
+            + "var t=window.__nm_ls&&window.__nm_ls.getItem('token');"
+            + "if(!t){var f=document.createElement('iframe');f.style.display='none';(document.body||document.documentElement).appendChild(f);"
+            + "t=f.contentWindow&&f.contentWindow.localStorage&&f.contentWindow.localStorage.getItem('token');f.remove();}"
+            + "if(t&&window.NotMusicDiscord){window.NotMusicDiscord.onToken(t);}}catch(e){}})();";
+        webView.evaluateJavascript(js, null);
     }
 
     private void checkCookies(String url, String finishPrefix) {
@@ -190,6 +255,7 @@ public class LoginActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
         if (!completed) {
             NativeBridge.onSignInResult(false, "");
             completed = true;

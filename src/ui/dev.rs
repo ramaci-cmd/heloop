@@ -99,11 +99,18 @@ pub(super) fn dev_screenshot(ctx: &egui::Context, now: f64) {
         ctx.request_screenshot(move |img| {
             let [w, h] = img.size;
             let bytes: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
-            match image::RgbaImage::from_raw(w as u32, h as u32, bytes).map(|i| i.save(&path)) {
-                Some(Ok(())) => log::info!("screenshot saved"),
-                other => log::warn!("screenshot failed: {other:?}"),
+            let p = std::path::Path::new(&path);
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Some(im) = image::RgbaImage::from_raw(w as u32, h as u32, bytes) {
+                let _ = im.save(p);
+            }
+            if dev_var("YTM_SCREENSHOT_QUIT").is_some() {
+                std::process::exit(0);
             }
         });
+        ctx.request_repaint();
     } else if now < at {
         ctx.request_repaint_after(Duration::from_secs_f64(at - now));
     }

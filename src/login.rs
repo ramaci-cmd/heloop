@@ -1,4 +1,4 @@
-//! "Sign in with Google" and "Sign in to Spotify" windows.
+//! "Sign in with Google", "Sign in to Spotify", and "Sign in to Discord" windows.
 //!
 //! Opens the service's normal sign-in page in the system webview (WebView2 on Windows,
 //! WKWebView on macOS, WebKitGTK on Linux), waits until the flow lands on the app's
@@ -28,6 +28,8 @@ pub enum Site {
     Google,
     /// open.spotify.com, for the Spotify transfer.
     Spotify,
+    /// discord.com, for Rich Presence without needing the local desktop IPC pipe.
+    Discord,
 }
 
 impl Site {
@@ -35,6 +37,7 @@ impl Site {
         match self {
             Site::Google => FLAG,
             Site::Spotify => SPOTIFY_FLAG,
+            Site::Discord => DISCORD_FLAG,
         }
     }
 
@@ -42,6 +45,7 @@ impl Site {
         match self {
             Site::Google => "Sign in to YouTube Music",
             Site::Spotify => "Sign in to Spotify",
+            Site::Discord => "Sign in to Discord",
         }
     }
 
@@ -49,6 +53,7 @@ impl Site {
         match self {
             Site::Google => "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F",
             Site::Spotify => "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
+            Site::Discord => "https://discord.com/login",
         }
     }
 
@@ -57,6 +62,7 @@ impl Site {
         match self {
             Site::Google => "https://music.youtube.com/",
             Site::Spotify => "https://open.spotify.com/",
+            Site::Discord => "https://discord.com/channels/",
         }
     }
 
@@ -65,6 +71,7 @@ impl Site {
         match self {
             Site::Google => "SAPISID",
             Site::Spotify => "sp_dc",
+            Site::Discord => "",
         }
     }
 }
@@ -83,6 +90,7 @@ const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWe
 /// Command-line flags that make the binary run only a sign-in window.
 pub const FLAG: &str = "--login";
 pub const SPOTIFY_FLAG: &str = "--login-spotify";
+pub const DISCORD_FLAG: &str = "--login-discord";
 
 #[cfg(target_os = "android")]
 static PENDING_LOGIN: std::sync::Mutex<Option<Box<dyn FnOnce(Outcome) + Send>>> = std::sync::Mutex::new(None);
@@ -269,8 +277,51 @@ fn store_id(profile_dir: &std::path::Path) -> [u8; 16] {
 }
 
 #[cfg(not(target_os = "android"))]
+const DISCORD_TOKEN_JS: &str = r#"(function() {
+    try { window.__nm_ls = window.localStorage; } catch (e) {}
+    var sent = false;
+    function send(raw) {
+        if (sent || !raw || typeof raw !== 'string') return;
+        var t = raw.trim().replace(/^"+|"+$/g, '');
+        if (t.length >= 20 && t.indexOf('Bot ') !== 0 && window.ipc) {
+            sent = true;
+            window.ipc.postMessage('token:' + t);
+        }
+    }
+    try {
+        var origOpen = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function(m, url) {
+            this._nm_url = String(url || '');
+            return origOpen.apply(this, arguments);
+        };
+        var origSet = XMLHttpRequest.prototype.setRequestHeader;
+        XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
+            if (String(name).toLowerCase() === 'authorization' && this._nm_url && this._nm_url.indexOf('/api/') !== -1) {
+                send(value);
+            }
+            return origSet.apply(this, arguments);
+        };
+    } catch (e) {}
+    setInterval(function() {
+        if (sent || !location.hostname.endsWith('discord.com') || location.pathname.indexOf('/login') === 0) return;
+        try {
+            var r = window.__nm_ls && window.__nm_ls.getItem('token');
+            if (r) { send(r); return; }
+        } catch (e) {}
+        try {
+            var f = document.createElement('iframe');
+            f.style.display = 'none';
+            (document.body || document.documentElement).appendChild(f);
+            var r2 = f.contentWindow && f.contentWindow.localStorage && f.contentWindow.localStorage.getItem('token');
+            f.remove();
+            if (r2) send(r2);
+        } catch (e) {}
+    }, 400);
+})();"#;
+
+#[cfg(not(target_os = "android"))]
 fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
-    let mut event_loop = EventLoopBuilder::<()>::with_user_event().build();
+    let mut event_loop = EventLoopBuilder::<Option<String>>::with_user_event().build();
 
     let window = WindowBuilder::new()
         .with_title(site.title())
@@ -281,15 +332,25 @@ fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
     #[cfg(target_os = "macos")]
     let store = store_id(&profile_dir);
     let mut context = WebContext::new(Some(profile_dir));
-    let builder = WebViewBuilder::new_with_web_context(&mut context);
+    let mut builder = WebViewBuilder::new_with_web_context(&mut context);
     #[cfg(target_os = "macos")]
-    let builder = {
+    {
         use wry::WebViewBuilderExtDarwin;
         // WKWebView's own user agent has no "Version/… Safari/…", so YouTube Music takes it
         // for an unknown browser and shows "not optimized for your browser" instead of the
         // site. Say it's Safari, which is the engine it is.
-        builder.with_data_store_identifier(store).with_user_agent(SAFARI_UA)
-    };
+        builder = builder.with_data_store_identifier(store).with_user_agent(SAFARI_UA);
+    }
+    if matches!(site, Site::Discord) {
+        let ipc_proxy = proxy.clone();
+        builder = builder
+            .with_initialization_script(DISCORD_TOKEN_JS)
+            .with_ipc_handler(move |req: wry::http::Request<String>| {
+                if let Some(token) = req.body().strip_prefix("token:") {
+                    let _ = ipc_proxy.send_event(Some(token.to_owned()));
+                }
+            });
+    }
     // Google binds a sign-in from a browser that offers device-bound sessions to a key
     // only that browser holds (`__Secure-1PSIDRTS`, renewed every 10 minutes), so the
     // copy the app takes stops working after some hours. Without them Google signs in
@@ -297,8 +358,8 @@ fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
     let webview = crate::proxy::webview(builder, matches!(site, Site::Google))
         .with_url(site.start())
         .with_on_page_load_handler(move |ev, url| {
-            if matches!(ev, PageLoadEvent::Finished) && url.starts_with(site.home()) {
-                let _ = proxy.send_event(());
+            if !matches!(site, Site::Discord) && matches!(ev, PageLoadEvent::Finished) && url.starts_with(site.home()) {
+                let _ = proxy.send_event(None);
             }
         })
         .build_in(&window)?;
@@ -307,7 +368,11 @@ fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
     event_loop.run_return(|event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
-            Event::UserEvent(()) => match cookies_for(&webview, site.home()) {
+            Event::UserEvent(Some(token)) => {
+                outcome = Outcome::Cookie(token);
+                *flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(None) => match cookies_for(&webview, site.home()) {
                 Ok(cookies) => {
                     // Landing there while signed out also fires this; only a signed-in
                     // session has the session cookie (SAPISID, sp_dc).
@@ -315,6 +380,7 @@ fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
                         outcome = Outcome::Cookie(match site {
                             Site::Spotify => c.value().to_owned(),
                             Site::Google => cookies.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; "),
+                            Site::Discord => unreachable!(),
                         });
                         *flow = ControlFlow::Exit;
                     }

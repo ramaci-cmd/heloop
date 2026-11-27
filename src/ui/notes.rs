@@ -158,10 +158,10 @@ fn rule_color() -> Color32 {
 
 pub(super) fn surface() -> egui::Frame {
     egui::Frame::new()
-        .fill(if theme::light() { theme::surface_fill() } else { Color32::from_gray(28) })
-        .stroke(Stroke::new(1.0, rule_color()))
-        .corner_radius(16)
-        .shadow(egui::epaint::Shadow { offset: [0, 24], blur: 70, spread: 0, color: theme::shade(0.55) })
+        .fill(theme::surface_fill())
+        .stroke(Stroke::new(theme::nuvia::BORDER_PANEL, theme::nuvia::INK))
+        .corner_radius(theme::nuvia::RADIUS_MODAL as u8)
+        .shadow(egui::epaint::Shadow { offset: [5, 5], blur: 0, spread: 0, color: theme::nuvia::INK })
 }
 
 fn hline(ui: &mut Ui) {

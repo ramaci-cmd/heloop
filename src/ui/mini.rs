@@ -517,16 +517,34 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     super::shell::vgradient(ui.painter(), deck, Color32::TRANSPARENT, Color32::from_black_alpha((220.0 * reveal) as u8));
 
     enum Mark { Font(char), Raster(&'static [u8]) }
-    let button = |ui: &mut Ui, center: Pos2, size: f32, key: &str, glyph: Mark, label: &str, alpha: f32| -> egui::Response {
+    let button = |ui: &mut Ui, center: Pos2, size: f32, key: &str, glyph: Mark, label: &str, enabled: bool, chip: bool, alpha: f32| -> egui::Response {
         let rect = Rect::from_center_size(center, Vec2::splat(size));
-        let resp = named(ui.interact(rect, ui.scope_id().with(("mini-square", key)), Sense::click()), label)
-            .on_hover_text(label)
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let h = theme::anim_bool(ui.ctx(), resp.id.with("hover"), resp.hovered(), 0.12);
-        if h > 0.0 {
-            ui.painter().circle_filled(center, size * 0.48, theme::glass(0.10 * h * alpha));
+        let resp = named(ui.interact(rect, ui.scope_id().with(("mini-square", key)), if enabled { Sense::click() } else { Sense::hover() }), label)
+            .on_hover_text(label);
+        let resp = if enabled {
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            resp.on_hover_cursor(egui::CursorIcon::NotAllowed)
+        };
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("hover"), enabled && resp.hovered(), 0.12);
+        let fade = alpha * if enabled { 1.0 } else { 0.4 };
+        let tint = if chip {
+            let fill = if h > 0.05 {
+                theme::lerp_color(theme::surface_fill(), theme::nuvia::DREAM_LILAC, 0.25 * h)
+            } else {
+                theme::surface_fill()
+            };
+            theme::nuvia::paint_circle(ui.painter(), center, size * 0.46, theme::with_alpha(fill, fade), theme::with_alpha(theme::nuvia::INK, fade), 1.4, vec2(1.2, 1.2), theme::with_alpha(theme::nuvia::INK, fade));
+            theme::with_alpha(theme::text(), fade)
+        } else {
+            if h > 0.0 {
+                ui.painter().circle_filled(center, size * 0.48, theme::with_alpha(Color32::WHITE, 0.14 * h * fade));
+            }
+            theme::with_alpha(Color32::WHITE, fade * (0.78 + 0.22 * h))
+        };
+        if resp.has_focus() {
+            theme::focus_ring(ui.painter(), rect, size * 0.48);
         }
-        let tint = theme::with_alpha(theme::text(), alpha * (0.72 + 0.28 * h));
         match glyph {
             Mark::Font(g) => icon_at(ui, center, g, size * 0.48, tint),
             Mark::Raster(g) => glyphs::draw(ui, center, size * 0.56, g, tint),
@@ -534,18 +552,19 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         resp
     };
 
-    // Top-left: return to the full player and pin/unpin the floating window.
+    // Top-left: return to the full player and pin/unpin the floating window (Nuvia chips).
     let top_y = r.top() + 23.0;
-    let full = button(ui, pos2(r.left() + 23.0, top_y), 30.0, "full", Mark::Font(icon::MAXIMIZE_2), "Full player", reveal);
+    let full = button(ui, pos2(r.left() + 22.0, top_y), 30.0, "full", Mark::Font(icon::MAXIMIZE_2), "Full player", true, true, reveal);
     if full.clicked() && reveal > 0.5 {
         app.actions.push(Action::Mini(false));
     }
     let pin_glyph = if app.mini.pinned { icon::PIN } else { icon::PIN_OFF };
-    let pin = button(ui, pos2(r.left() + 58.0, top_y), 30.0, "pin", Mark::Font(pin_glyph), if app.mini.pinned { "Stop keeping on top" } else { "Keep on top" }, reveal);
+    let pin = button(ui, pos2(r.left() + 56.0, top_y), 30.0, "pin", Mark::Font(pin_glyph), if app.mini.pinned { "Stop keeping on top" } else { "Keep on top" }, true, true, reveal);
     if pin.clicked() && reveal > 0.5 {
         app.mini.set_pinned(&ctx, !app.mini.pinned);
     }
-    let close = button(ui, pos2(r.right() - 20.0, top_y), 30.0, "close", Mark::Font(icon::X), "Close", reveal);
+    // Top-right close chip sits clear to the right of the floating Lyrics/Queue/Volume capsule.
+    let close = button(ui, pos2(r.right() - 22.0, top_y), 30.0, "close", Mark::Font(icon::X), "Close", true, true, reveal);
     if close.clicked() && reveal > 0.5 {
         match CLOSE {
             CloseButton::LikeFullWindow => ctx.send_viewport_cmd(ViewportCommand::Close),
@@ -553,17 +572,18 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         }
     }
 
-    // Top-right: Lyrics / Queue and a compact, always-visible volume control.
+    // Lyrics / Queue and a compact volume capsule anchored cleanly left of Close.
     let top_w = 166.0;
-    let top = Rect::from_min_size(pos2(r.right() - top_w - 10.0, r.top() + 8.0), vec2(top_w, 30.0));
-    ui.painter().rect_filled(top, 15.0, theme::shade(0.55).gamma_multiply(0.78 * reveal));
-    let lyr = button(ui, pos2(top.left() + 18.0, top.center().y), 26.0, "lyrics", Mark::Raster(glyphs::LYRICS), "Lyrics", reveal);
+    let top = Rect::from_min_size(pos2(r.right() - 44.0 - top_w, r.top() + 8.0), vec2(top_w, 30.0));
+    ui.painter().rect_filled(top, 15.0, theme::shade(0.68).gamma_multiply(0.84 * reveal));
+    ui.painter().rect_stroke(top, 15.0, egui::Stroke::new(1.2, theme::with_alpha(theme::nuvia::INK, reveal)), egui::StrokeKind::Inside);
+    let lyr = button(ui, pos2(top.left() + 18.0, top.center().y), 26.0, "lyrics", Mark::Raster(glyphs::LYRICS), "Lyrics", track.is_some(), false, reveal);
     if lyr.clicked() && reveal > 0.5 && track.is_some() {
         app.np_tab = super::NpTab::Lyrics;
         app.actions.push(Action::Mini(false));
         app.actions.push(Action::OpenNowPlaying(true));
     }
-    let queue = button(ui, pos2(top.left() + 48.0, top.center().y), 26.0, "queue", Mark::Raster(glyphs::QUEUE), "Queue", reveal);
+    let queue = button(ui, pos2(top.left() + 48.0, top.center().y), 26.0, "queue", Mark::Raster(glyphs::QUEUE), "Queue", track.is_some(), false, reveal);
     if queue.clicked() && reveal > 0.5 && track.is_some() {
         app.np_tab = super::NpTab::UpNext;
         app.actions.push(Action::Mini(false));
@@ -573,8 +593,12 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let vg = glyphs::VOLUME[glyphs::volume_step(vol)];
     let vol_rect = Rect::from_center_size(pos2(top.left() + 72.0, top.center().y), vec2(24.0, 26.0));
     let vr = named(ui.interact(vol_rect, ui.scope_id().with("mini-square-volume-toggle"), Sense::click()), "Mute / unmute")
+        .on_hover_text(if vol == 0.0 { "Unmute" } else { "Mute" })
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    glyphs::draw(ui, vol_rect.center(), 16.0, vg, theme::with_alpha(theme::text(), reveal));
+    glyphs::draw(ui, vol_rect.center(), 16.0, vg, theme::with_alpha(Color32::WHITE, reveal));
+    if vr.has_focus() {
+        theme::focus_ring(ui.painter(), vol_rect, 8.0);
+    }
     if vr.clicked() && reveal > 0.5 {
         let stash = super::shell::unmute_id();
         if vol > 0.0 {
@@ -594,9 +618,9 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let title_width = (r.width() - 104.0).max(120.0);
     if let Some(t) = &track {
         let title = text_at(ui, pos2(r.left() + 14.0, meta_top), &t.title, theme::semibold(14.0), theme::with_alpha(Color32::WHITE, reveal), title_width);
-        named(ui.interact(title, ui.scope_id().with("mini-square-title"), Sense::click()), &t.title).on_hover_text(&t.title);
+        named(ui.interact(title, ui.scope_id().with("mini-square-title"), Sense::hover()), &t.title).on_hover_text(&t.title);
         let artists = t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
-        let artist_rect = text_at(ui, pos2(r.left() + 14.0, meta_top + 21.0), &artists, theme::regular(12.0), theme::with_alpha(Color32::WHITE.gamma_multiply(0.78), reveal), title_width);
+        let artist_rect = text_at(ui, pos2(r.left() + 14.0, meta_top + 21.0), &artists, theme::regular(12.0), theme::with_alpha(Color32::WHITE.gamma_multiply(0.84), reveal), title_width);
         let badge_width = super::nowplaying::audio_badge_icon_width(app, true);
         if badge_width > 0.0 && artist_rect.right() + 8.0 + badge_width <= right - 76.0 {
             super::nowplaying::audio_badge_icon(app, ui, pos2(artist_rect.right() + 8.0 + badge_width / 2.0, artist_rect.center().y), true);
@@ -606,8 +630,12 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         let liked = app.liked.contains(&heard.id);
         let like_rect = Rect::from_center_size(pos2(right - 50.0, meta_top + 12.0), Vec2::splat(30.0));
         let like = named(ui.interact(like_rect, ui.scope_id().with("mini-square-like"), Sense::click()), if liked { "Unlike" } else { "Like" })
+            .on_hover_text(if liked { "Remove from favourites" } else { "Add to favourites" })
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         glyphs::draw(ui, like_rect.center(), 18.0, if liked { glyphs::STAR_FILLED } else { glyphs::STAR }, theme::with_alpha(Color32::WHITE, reveal));
+        if like.has_focus() {
+            theme::focus_ring(ui.painter(), like_rect, 15.0);
+        }
         if like.clicked() && reveal > 0.5 {
             app.actions.push(Action::Like(heard.clone(), !liked));
         }
@@ -622,32 +650,42 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let cy = r.bottom() - 54.0;
     let cx = r.center().x;
     let enabled = track.is_some();
-    let shuffle = button(ui, pos2(cx - 112.0, cy), 32.0, "shuffle", Mark::Raster(glyphs::SHUFFLE), "Shuffle up next", reveal);
+    let shuffle = button(ui, pos2(cx - 112.0, cy), 32.0, "shuffle", Mark::Raster(glyphs::SHUFFLE), "Shuffle up next", true, false, reveal);
     if shuffle.clicked() && reveal > 0.5 { app.shuffle_upcoming(); }
-    let prev = button(ui, pos2(cx - 60.0, cy), 34.0, "previous", Mark::Font(icon::SKIP_BACK), "Previous", reveal);
+    let prev = button(ui, pos2(cx - 60.0, cy), 34.0, "prev", Mark::Font(icon::SKIP_BACK), "Previous", enabled, false, reveal);
     if prev.clicked() && reveal > 0.5 && enabled { app.prev(); }
-    let play = ui.interact(Rect::from_center_size(pos2(cx, cy), Vec2::splat(42.0)), ui.scope_id().with("mini-square-play"), Sense::click());
-    let play = named(play, if app.playing() { "Pause" } else { "Play" }).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let ph = theme::anim_bool(&ctx, play.id.with("hover"), play.hovered(), 0.12);
+    let play = ui.interact(Rect::from_center_size(pos2(cx, cy), Vec2::splat(42.0)), ui.scope_id().with("mini-square-play"), if enabled { Sense::click() } else { Sense::hover() });
+    let play = named(play, if app.playing() { "Pause" } else { "Play" })
+        .on_hover_text(if app.playing() { "Pause" } else { "Play" });
+    let play = if enabled {
+        play.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        play.on_hover_cursor(egui::CursorIcon::NotAllowed)
+    };
+    let ph = theme::anim_bool(&ctx, play.id.with("hover"), enabled && play.hovered(), 0.12);
+    let play_fade = reveal * if enabled { 1.0 } else { 0.4 };
     if app.buffering {
         let c = play.rect.center();
         let a = now as f32 * 6.0;
         let pts: Vec<Pos2> = (0..18).map(|i| c + vec2((a + i as f32 * 0.25).cos(), (a + i as f32 * 0.25).sin()) * 10.0).collect();
-        ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(pts, egui::epaint::PathStroke::new(2.2, theme::with_alpha(Color32::WHITE, reveal)))));
+        ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(pts, egui::epaint::PathStroke::new(2.2, theme::with_alpha(Color32::WHITE, play_fade)))));
         ctx.request_repaint_after(Duration::from_millis(33));
     } else {
         let glyph = if app.playing() { glyphs::PAUSE } else { glyphs::PLAY };
-        glyphs::draw(ui, play.rect.center(), 31.0, glyph, theme::with_alpha(Color32::WHITE, reveal * (0.78 + 0.22 * ph)));
+        glyphs::draw(ui, play.rect.center(), 31.0, glyph, theme::with_alpha(Color32::WHITE, play_fade * (0.78 + 0.22 * ph)));
+    }
+    if play.has_focus() {
+        theme::focus_ring(ui.painter(), play.rect, 21.0);
     }
     if play.clicked() && reveal > 0.5 && enabled { app.toggle(); }
-    let next = button(ui, pos2(cx + 60.0, cy), 34.0, "next", Mark::Font(icon::SKIP_FORWARD), "Next", reveal);
+    let next = button(ui, pos2(cx + 60.0, cy), 34.0, "next", Mark::Font(icon::SKIP_FORWARD), "Next", enabled, false, reveal);
     if next.clicked() && reveal > 0.5 && enabled { app.next(); }
     let (repeat_glyph, repeat_on) = match app.queue.repeat {
         super::Repeat::Off => (glyphs::REPEAT, false),
         super::Repeat::All => (glyphs::REPEAT, true),
         super::Repeat::One => (glyphs::REPEAT_ONE, true),
     };
-    let repeat = button(ui, pos2(cx + 112.0, cy), 32.0, "repeat", Mark::Raster(repeat_glyph), "Repeat", reveal);
+    let repeat = button(ui, pos2(cx + 112.0, cy), 32.0, "repeat", Mark::Raster(repeat_glyph), "Repeat", true, false, reveal);
     if repeat.clicked() && reveal > 0.5 {
         app.queue.repeat = match app.queue.repeat {
             super::Repeat::Off => super::Repeat::All,
@@ -674,10 +712,9 @@ fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::T
     };
     let held = hold.is_some();
     let pos = app.seek_drag.unwrap_or(smooth).min(total.max(0.0));
-    // Runs the window's full width, like Apple's strip; the corner radius is small
-    // enough that the bottom edge rounds it off on its own.
+    // Runs the window's full width, like Apple's strip; >= 24 px hit height along the bottom edge.
     let (l, rr) = (r.left(), r.right());
-    let hit = Rect::from_min_max(pos2(l, r.bottom() - 10.0), pos2(rr, r.bottom()));
+    let hit = Rect::from_min_max(pos2(l, r.bottom() - 24.0), pos2(rr, r.bottom()));
     let resp = ui.interact(hit, ui.scope_id().with("mini-seek"), if held { Sense::hover() } else { Sense::click_and_drag() });
     let resp = if total > 0.0 && !held { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     resp.widget_info(|| egui::WidgetInfo::slider(total > 0.0 && !held, pos as f64, "Seek"));

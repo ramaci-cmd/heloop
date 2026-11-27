@@ -109,11 +109,19 @@ impl Queue {
 
     /// What plays after the current song, to fetch ahead.
     pub fn upcoming(&self) -> Option<&Track> {
+        self.lookahead(1)
+    }
+
+    /// Track `offset` steps ahead of the current one (`1` = next, `2` = after next).
+    pub fn lookahead(&self, offset: usize) -> Option<&Track> {
         let i = self.index?;
+        if offset == 0 {
+            return self.tracks.get(i);
+        }
         match self.repeat {
             Repeat::One => None,
-            Repeat::All => self.tracks.get(i + 1).or(self.tracks.first()),
-            Repeat::Off => self.tracks.get(i + 1),
+            Repeat::All if !self.tracks.is_empty() => self.tracks.get((i + offset) % self.tracks.len()),
+            _ => self.tracks.get(i + offset),
         }
     }
 
@@ -166,6 +174,19 @@ impl Queue {
             if let Some(cur) = self.index.filter(|&c| c > i) {
                 self.index = Some(cur - 1);
             }
+        }
+    }
+
+    /// Clear all upcoming songs while preserving the currently playing track.
+    pub fn clear_upcoming(&mut self) {
+        self.fill = None;
+        if let Some(i) = self.index.filter(|&i| i < self.tracks.len()) {
+            let cur = self.tracks.remove(i);
+            self.tracks = vec![cur];
+            self.index = Some(0);
+        } else {
+            self.tracks.clear();
+            self.index = None;
         }
     }
 
@@ -264,6 +285,12 @@ mod tests {
         assert!(q.upcoming().is_none());
         let q = queue(&["a", "b"], 0, Repeat::Off);
         assert_eq!(q.upcoming().unwrap().id, "b");
+        let q = queue(&["a", "b", "c"], 0, Repeat::Off);
+        assert_eq!(q.lookahead(2).unwrap().id, "c");
+        let q = queue(&["a", "b", "c"], 1, Repeat::All);
+        assert_eq!(q.lookahead(2).unwrap().id, "a");
+        let q = queue(&["a", "b", "c"], 0, Repeat::One);
+        assert!(q.lookahead(2).is_none());
     }
 
     #[test]

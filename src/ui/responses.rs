@@ -98,6 +98,7 @@ impl App {
         if self.buffering && self.playing() {
             self.buffering = false;
             self.skip_streak = 0;
+            self.play_started_at = Some(std::time::Instant::now());
             self.prefetch_next();
             // Dev hook: YTM_SEEK=<secs> jumps into the first track once it starts.
             if self.generation == 1 {
@@ -496,23 +497,28 @@ impl App {
             }
             Resp::LoggedIn(v) => self.on_logged_in(v, now),
             Resp::SpotifyAuthStarted => {
-                self.toast("Opening Spotify authorization...");
+                self.toast("Opening Spotify sign-in in your browser…");
             }
             Resp::SpotifyLoggedIn(user) => {
+                let interactive = std::mem::take(&mut self.spotify_signing_in);
                 self.spotify_logged_in = true;
+                self.on_logged_in(true, now);
                 self.account_name = Some(user.display_name.clone().unwrap_or(user.id.clone()));
                 if let Some(img) = user.images.first() {
                     self.account_avatar = Some(img.url.clone());
                 }
                 self.spotify_user = Some(user);
-                self.toast("Signed in to Spotify");
-                self.go(crate::ui::Page::Home);
+                if interactive {
+                    self.toast("Signed in to Spotify");
+                }
+                self.backend.request(crate::backend::Req::Library);
             }
             Resp::SpotifyLoggedOut => {
+                self.spotify_signing_in = false;
                 self.spotify_logged_in = false;
                 self.spotify_user = None;
-                self.account_name = None;
-                self.account_avatar = None;
+                let ytm_logged_in = self.backend.api().account().is_some();
+                self.on_logged_in(ytm_logged_in, now);
                 self.toast("Signed out of Spotify");
             }
             Resp::PlaybackAcknowledged => {}
@@ -680,6 +686,7 @@ impl App {
 
     /// A request failed: pages waiting for it stop waiting, and the error shows.
     fn on_error(&mut self, e: String) {
+        self.spotify_signing_in = false;
         if let Some(Dialog::Collaborate { info, busy, .. }) = &mut self.dialog {
             *busy = false;
             // Nothing to show if it never loaded.

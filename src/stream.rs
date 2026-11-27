@@ -27,9 +27,10 @@ const STALL: Duration = Duration::from_secs(20);
 /// googlevideo occasionally starts rejecting a URL partway through (HTTP 403);
 /// a freshly resolved URL for the same video resumes the download.
 const MAX_REFRESHES: u32 = 2;
-/// A prefetch only fetches this much (~16 s of audio) until playback actually opens it:
-/// enough to start at once, without holding a whole extra song in memory.
-const HEAD_BLOCKS: usize = 2;
+/// A prefetch only fetches this much (1 MB: ~50 s of Opus 160 kbps) until playback
+/// actually opens it, so initial playback starts from RAM in milliseconds without
+/// pulling an entire Hi-Res FLAC before it is played.
+const HEAD_BLOCKS: usize = 4;
 /// Files larger than this (about 20 minutes at 256 kbps: long mixes, whole albums in
 /// one video) aren't kept whole. Each reader keeps a window around where it reads,
 /// `AHEAD` blocks forward (about 5 minutes at 256 kbps) and `BEHIND` back; the rest is dropped and
@@ -123,6 +124,12 @@ pub struct Shared {
 }
 
 impl Shared {
+    pub fn is_lossless(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.lossless() || i.atmos)
+            || matches!(self.format, Format::Pcm { .. })
+            || matches!(self.format, Format::File { hint, .. } if matches!(hint, "flac" | "alac" | "wav" | "aiff"))
+    }
+
     /// A buffer for `total` bytes. `head_only` (a prefetch) fetches just the start until
     /// a reader opens it.
     pub fn new(total: u64, duration_ms: u64, loudness_db: Option<f32>, format: Format, info: Option<crate::hires::Info>, head_only: bool) -> Arc<Self> {
@@ -214,6 +221,16 @@ impl Shared {
     /// Check whether download has been cancelled.
     pub fn is_cancelled(&self) -> bool {
         self.inner.lock().unwrap().cancelled
+    }
+
+    /// Lift a prefetch's head-only block limit so the rest of the stream downloads.
+    pub fn promote(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.limit < inner.blocks.len() {
+            inner.limit = inner.blocks.len();
+            self.ready.notify_all();
+            self.changed.notify_waiters();
+        }
     }
 
     fn claim(&self) -> Claim {
@@ -540,20 +557,32 @@ pub struct StreamReader {
     id: u64,
     /// The block this reader last read.
     block: usize,
+    /// Standby pre-decode reader: reads container headers without lifting `head_only` limit.
+    standby: bool,
 }
 
 impl StreamReader {
-    pub fn new(shared: Arc<Shared>) -> Self {
+    fn open(shared: Arc<Shared>, standby: bool) -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         {
             let mut inner = shared.inner.lock().unwrap();
             inner.readers += 1;
-            inner.limit = inner.blocks.len();
+            if !standby {
+                inner.limit = inner.blocks.len();
+            }
             inner.wants.push((id, 0));
         }
         shared.changed.notify_waiters();
-        Self { shared, pos: 0, id, block: 0 }
+        Self { shared, pos: 0, id, block: 0, standby }
+    }
+
+    pub fn new(shared: Arc<Shared>) -> Self {
+        Self::open(shared, false)
+    }
+
+    pub fn new_standby(shared: Arc<Shared>) -> Self {
+        Self::open(shared, true)
     }
 }
 
@@ -586,6 +615,10 @@ impl Read for StreamReader {
             if inner.windowed {
                 self.shared.changed.notify_waiters();
             }
+        }
+        if self.standby && idx >= inner.limit {
+            inner.limit = (idx + 1).min(inner.blocks.len());
+            self.shared.changed.notify_waiters();
         }
         while inner.blocks[idx].is_none() {
             if let Some(e) = &inner.error {
@@ -626,16 +659,27 @@ impl Seek for StreamReader {
 /// download). Opus ones are always seekable: WebM's index is at the start. Raw PCM
 /// (decoded in-process, e.g. Dolby Atmos) plays straight from the buffer.
 pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecoder> {
+    decoder_with(shared, seekable, false)
+}
+
+/// Open a standby pre-decoder that reads container headers without lifting a prefetch's
+/// `head_only` byte limit until playback actually promotes the stream.
+pub fn decoder_standby(shared: Arc<Shared>) -> anyhow::Result<TrackDecoder> {
+    decoder_with(shared, false, true)
+}
+
+fn decoder_with(shared: Arc<Shared>, seekable: bool, standby: bool) -> anyhow::Result<TrackDecoder> {
+    let reader = if standby { StreamReader::new_standby(shared.clone()) } else { StreamReader::new(shared.clone()) };
     let size = shared.total;
     match shared.format {
         Format::Opus => {
             let duration_ms = shared.duration_ms;
-            Ok(TrackDecoder::Opus(Box::new(crate::opus::OpusSource::new(StreamReader::new(shared), size, duration_ms)?)))
+            Ok(TrackDecoder::Opus(Box::new(crate::opus::OpusSource::new(reader, size, duration_ms)?)))
         }
-        Format::Pcm { rate, channels } => Ok(TrackDecoder::Pcm(PcmSource::new(shared, rate, channels))),
+        Format::Pcm { rate, channels } => Ok(TrackDecoder::Pcm(PcmSource::from_reader(reader, shared.duration_ms, rate, channels))),
         Format::Aac => {
             let builder = rodio::Decoder::builder()
-                .with_data(StreamReader::new(shared.clone()))
+                .with_data(reader)
                 .with_byte_len(size)
                 .with_seekable(seekable)
                 .with_mime_type("audio/mp4")
@@ -646,7 +690,7 @@ pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecod
             let hint = *hint;
             let mime = mime.clone();
             let builder = rodio::Decoder::builder()
-                .with_data(StreamReader::new(shared))
+                .with_data(reader)
                 .with_byte_len(size)
                 .with_seekable(seekable)
                 .with_hint(hint);
@@ -727,9 +771,8 @@ pub struct PcmSource {
 }
 
 impl PcmSource {
-    fn new(shared: Arc<Shared>, rate: u32, channels: u16) -> Self {
-        let duration_ms = shared.duration_ms;
-        Self { reader: StreamReader::new(shared), rate, channels, duration: (duration_ms > 0).then(|| Duration::from_millis(duration_ms)) }
+    fn from_reader(reader: StreamReader, duration_ms: u64, rate: u32, channels: u16) -> Self {
+        Self { reader, rate, channels, duration: (duration_ms > 0).then(|| Duration::from_millis(duration_ms)) }
     }
 }
 
@@ -769,6 +812,17 @@ mod tests {
         shared.cancel();
         assert!(shared.is_cancelled());
         assert!(matches!(shared.claim(), Claim::Done));
+    }
+
+    #[test]
+    fn standby_reader_preserves_head_limit_until_promoted() {
+        let total = 4 * 1024 * 1024;
+        let shared = Shared::new(total, 60_000, None, Format::Opus, None, true);
+        assert_eq!(shared.inner.lock().unwrap().limit, HEAD_BLOCKS);
+        let _standby = StreamReader::new_standby(shared.clone());
+        assert_eq!(shared.inner.lock().unwrap().limit, HEAD_BLOCKS);
+        shared.promote();
+        assert_eq!(shared.inner.lock().unwrap().limit, (total / BLOCK) as usize);
     }
 
     #[tokio::test]

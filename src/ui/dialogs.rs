@@ -32,6 +32,7 @@ impl App {
             Dialog::ConfirmDelete { .. } => "Delete playlist",
             Dialog::Collaborate { .. } => "Collaborate",
             Dialog::PasteCookie { .. } => "Sign in with Cookie",
+            Dialog::DiscordToken { .. } => "Connect Discord with token",
         };
         // The same modal card as "Delete playlist?" and the update dialog.
         let modal = egui::Modal::new(egui::Id::unique("playlist-dialog")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
@@ -78,15 +79,17 @@ impl App {
                         done |= cancel;
                     }
                     Dialog::EditPlaylist { id, title, description, privacy } => {
-                        text_field(ui, "Name", title, false, "Playlist name");
+                        let name = text_field(ui, "Name", title, false, "Playlist name");
+                        if ui.memory(|m| m.focused().is_none()) { name.request_focus(); }
                         ui.add_space(16.0);
                         text_field(ui, "Description", description, true, "Add an optional description");
                         ui.add_space(16.0);
                         field_label(ui, "Visibility");
                         privacy_picker(ui, privacy);
                         ui.add_space(26.0);
+                        let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         let (ok, cancel) = dialog_buttons(ui, "Save", !title.trim().is_empty(), accent);
-                        if ok {
+                        if (ok || enter) && !title.trim().is_empty() {
                             self.backend.request(Req::EditPlaylist { id: id.clone(), title: title.trim().to_owned(), description: description.clone(), privacy: privacy.clone() });
                             done = true;
                         }
@@ -94,9 +97,8 @@ impl App {
                     }
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
                     Dialog::PasteCookie { text } => {
-                        ui.label(egui::RichText::new("Paste your YouTube Music cookies (containing SAPISID, SID, etc.):").font(theme::regular(13.0)).color(theme::text_dim()));
-                        ui.add_space(10.0);
-                        ui.add(egui::TextEdit::multiline(text).desired_rows(6).desired_width(f32::INFINITY));
+                        let field = text_field(ui, "Session cookies (SAPISID, SID, …)", text, true, "Paste your session cookies here");
+                        if ui.memory(|m| m.focused().is_none()) { field.request_focus(); }
                         ui.add_space(18.0);
                         let (ok, cancel) = dialog_buttons(ui, "Sign in", !text.trim().is_empty(), accent);
                         if ok {
@@ -105,6 +107,25 @@ impl App {
                                 self.backend.request(Req::SetCookie(cookie));
                                 done = true;
                             }
+                        }
+                        done |= cancel;
+                    }
+                    Dialog::DiscordToken { text } => {
+                        let field = text_field(ui, "Discord token", text, false, "Paste your Discord token");
+                        if ui.memory(|m| m.focused().is_none()) { field.request_focus(); }
+                        ui.add_space(8.0);
+                        ui.add(egui::Label::new(
+                            egui::RichText::new("Used only to show what you play on your Discord profile, stored in your device credential store.")
+                                .font(theme::regular(12.5))
+                                .color(theme::text_dim()),
+                        ).wrap());
+                        ui.add_space(18.0);
+                        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let valid = !crate::discord::clean_token(text).is_empty();
+                        let (ok, cancel) = dialog_buttons(ui, "Connect", valid, accent);
+                        if (ok || enter) && valid {
+                            self.discord_sign_in_token(text.clone());
+                            done = true;
                         }
                         done |= cancel;
                     }
@@ -213,18 +234,23 @@ pub(super) fn text_field(ui: &mut Ui, label: &str, text: &mut String, multiline:
         edit.hint_text(egui::RichText::new(hint).color(theme::text_faint())).font(theme::regular(14.0)).frame(egui::Frame::NONE).desired_width(inner.width()),
     );
     let focus = theme::anim_bool(ui.ctx(), resp.id.with("focus"), resp.has_focus(), 0.15);
+    let fill = theme::surface_fill();
+    let border_w = 1.5 + 0.5 * focus;
     ui.painter().set(bg, egui::Shape::Vec(vec![
-        egui::Shape::rect_filled(rect, 10.0, theme::glass(0.08 + 0.03 * focus)),
-        egui::Shape::rect_stroke(rect, 10.0, egui::Stroke::new(1.0, theme::glass(0.06 + 0.18 * focus)), egui::StrokeKind::Inside),
+        egui::Shape::rect_filled(rect, 12.0, fill),
+        egui::Shape::rect_stroke(rect, 12.0, egui::Stroke::new(border_w, theme::nuvia::INK), egui::StrokeKind::Inside),
     ]));
+    if resp.has_focus() {
+        theme::focus_ring(ui.painter(), rect, 12.0);
+    }
     resp
 }
 
 /// Private / Unlisted / Public as one segmented control; nothing picked keeps the current setting.
 fn privacy_picker(ui: &mut Ui, privacy: &mut Option<String>) {
     use egui::{Sense, vec2};
-    let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
-    ui.painter().rect_filled(track, 10.0, theme::glass(0.08));
+    let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    theme::nuvia::paint_card(ui.painter(), track, 12.0, theme::surface_fill(), theme::nuvia::INK, 1.5, egui::Vec2::ZERO, theme::nuvia::INK);
     let options = [("PRIVATE", "Private"), ("UNLISTED", "Unlisted"), ("PUBLIC", "Public")];
     let w = (track.width() - 6.0) / options.len() as f32;
     for (i, (value, label)) in options.into_iter().enumerate() {
@@ -233,9 +259,10 @@ fn privacy_picker(ui: &mut Ui, privacy: &mut Option<String>) {
         let on = privacy.as_deref() == Some(value);
         let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), on, 0.15);
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-        let fill = theme::lerp_color(theme::glass(0.06 * h), theme::text(), s);
-        if fill.a() > 0 { ui.painter().rect_filled(r, 8.0, fill); }
-        let color = theme::lerp_color(theme::with_alpha(theme::text(), 0.7 + 0.3 * h), theme::on_text(), s);
+        let fill = theme::lerp_color(theme::glass(0.06 * h), theme::nuvia::DREAM_LILAC, s);
+        if fill.a() > 0 { ui.painter().rect_filled(r, 9.0, fill); }
+        if resp.has_focus() { theme::focus_ring(ui.painter(), r, 9.0); }
+        let color = theme::lerp_color(theme::with_alpha(theme::text(), 0.75 + 0.25 * h), theme::nuvia::INK, s);
         ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, theme::semibold(13.0), color);
         if resp.clicked() {
             *privacy = if on { None } else { Some(value.to_owned()) };
@@ -253,15 +280,26 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, enabled: bool, accent: Color32) ->
     let (mut ok, mut cancel) = (false, false);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        let fg = if accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 480 { Color32::from_gray(15) } else { Color32::WHITE };
+        let fill = theme::lerp_color(accent, theme::nuvia::LIME_BLOOM, 0.2);
+        let fg = theme::contrast_ink(fill);
         let g = ui.painter().layout_no_wrap(primary.to_owned(), theme::semibold(14.0), fg);
         let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 40.0, 38.0), if enabled { Sense::click() } else { Sense::hover() });
-        let resp = widgets::named(resp, primary);
-        let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+        let resp = widgets::named(resp, primary)
+            .on_hover_cursor(if enabled { egui::CursorIcon::PointingHand } else { egui::CursorIcon::NotAllowed });
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.15);
-        let fill = theme::lerp_color(accent, Color32::WHITE, 0.12 * h);
-        ui.painter().rect_filled(rect, 19.0, theme::with_alpha(fill, if enabled { 1.0 } else { 0.35 }));
-        ui.painter().galley_with_override_text_color(rect.center() - g.size() / 2.0, g, theme::with_alpha(fg, if enabled { 1.0 } else { 0.6 }));
+        let draw_fill = theme::lerp_color(fill, theme::nuvia::DREAM_LILAC, 0.25 * h);
+        let fade = if enabled { 1.0 } else { 0.45 };
+        theme::nuvia::paint_pill(
+            ui.painter(),
+            rect,
+            theme::with_alpha(draw_fill, fade),
+            theme::with_alpha(theme::nuvia::INK, fade),
+            theme::nuvia::BORDER_BUTTON,
+            if enabled { theme::nuvia::SHADOW_BUTTON } else { egui::Vec2::ZERO },
+            theme::with_alpha(theme::nuvia::INK, fade),
+        );
+        if resp.has_focus() { theme::focus_ring(ui.painter(), rect, rect.height() / 2.0); }
+        ui.painter().galley_with_override_text_color(rect.center() - g.size() / 2.0, g, theme::with_alpha(fg, fade));
         ok = resp.clicked();
         cancel = widgets::pill(ui, "Cancel", None, false).clicked();
     });
@@ -303,18 +341,20 @@ fn confirm_delete(ctx: &egui::Context, title: &str, _accent: Color32) -> Option<
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             ui.label(egui::RichText::new("Delete playlist?").font(theme::bold(22.0)).color(theme::text()));
             ui.add_space(10.0);
-            let body = format!("\u{201c}{title}\u{201d} will be removed from your YouTube Music library. This can't be undone.");
+            let body = format!("\u{201c}{title}\u{201d} will be removed from your library. This can't be undone.");
             ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
             ui.add_space(22.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                // Destructive action in red, white text.
+                // Destructive action in crimson with high-contrast white text (>= 4.5:1 rest & hover).
                 let label = "Delete";
                 let g = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), Color32::WHITE);
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 40.0, 38.0), egui::Sense::click());
                 let resp = widgets::named(resp, "Delete playlist").on_hover_cursor(egui::CursorIcon::PointingHand);
                 let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-                ui.painter().rect_filled(rect, 19.0, theme::lerp_color(Color32::from_rgb(214, 40, 57), Color32::from_rgb(236, 56, 72), h));
+                let fill = theme::lerp_color(Color32::from_rgb(204, 32, 48), Color32::from_rgb(176, 24, 40), h);
+                theme::nuvia::paint_pill(ui.painter(), rect, fill, theme::nuvia::INK, theme::nuvia::BORDER_BUTTON, theme::nuvia::SHADOW_BUTTON, theme::nuvia::INK);
+                if resp.has_focus() { theme::focus_ring(ui.painter(), rect, rect.height() / 2.0); }
                 ui.painter().galley(rect.center() - g.size() / 2.0, g, Color32::WHITE);
                 if resp.clicked() {
                     answer = Some(true);

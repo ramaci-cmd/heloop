@@ -144,37 +144,37 @@ impl PerfMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Adaptive => "Adaptif (Otomatis)",
-            Self::Low => "Hemat Daya (Baterai)",
-            Self::Medium => "Seimbang (Rekomendasi)",
-            Self::High => "Performa Penuh (60 FPS)",
+            Self::Adaptive => "Adaptive (Auto)",
+            Self::Low => "Power Saver (Battery)",
+            Self::Medium => "Balanced (Recommended)",
+            Self::High => "Performance (60 FPS)",
         }
     }
 
     pub fn short_label(self) -> &'static str {
         match self {
-            Self::Adaptive => "Adaptif",
-            Self::Low => "Hemat Daya",
-            Self::Medium => "Seimbang",
-            Self::High => "Performa",
+            Self::Adaptive => "Adaptive",
+            Self::Low => "Power Saver",
+            Self::Medium => "Balanced",
+            Self::High => "Performance",
         }
     }
 
     pub fn badge(self) -> &'static str {
         match self {
-            Self::Adaptive => "⚡ Auto",
-            Self::Low => "⚡ Saver",
-            Self::Medium => "⚡ Bal",
-            Self::High => "⚡ Max",
+            Self::Adaptive => "Auto",
+            Self::Low => "Saver",
+            Self::Medium => "Bal",
+            Self::High => "Max",
         }
     }
 
     pub fn desc(self) -> &'static str {
         match self {
-            Self::Adaptive => "Menyesuaikan kualitas visual otomatis berdasarkan kestabilan frame rate perangkat. Mencegah panas dan lag secara cerdas tanpa flapping.",
-            Self::Low => "Hemat daya & baterai maksimal. Framerate dibatasi 10-15 FPS, animasi latar belakang nonaktif, efek shader disederhanakan. Kualitas audio tetap lossless bit-perfect 100%.",
-            Self::Medium => "Profil seimbang untuk penggunaan sehari-hari. Framerate stabil ~30 FPS, transisi halus tanpa boros baterai. Kualitas audio tetap lossless bit-perfect 100%.",
-            Self::High => "Visual maksimal 60 FPS dengan latar animasi mengalir dan denyut beat musik. Kualitas audio tetap lossless bit-perfect 100%.",
+            Self::Adaptive => "Automatically tunes visual quality based on device frame rate stability to prevent overheating and stutter.",
+            Self::Low => "Maximum battery savings. Caps frame rate at 10-15 FPS and simplifies background shaders while keeping audio 100% lossless.",
+            Self::Medium => "Balanced profile for everyday listening. Smooth ~30 FPS transitions with low battery impact and 100% lossless audio.",
+            Self::High => "Full 60 FPS visuals with fluid warped cover art and music-reactive pulse, while keeping audio 100% lossless.",
         }
     }
 
@@ -207,6 +207,7 @@ enum Dialog {
     /// before turning collaboration off (that removes the collaborators).
     Collaborate { id: String, info: Option<crate::ytm::Collaboration>, busy: bool, confirm_off: bool },
     PasteCookie { text: String },
+    DiscordToken { text: String },
 }
 
 /// Songs picked in a list for a batch action: Ctrl-click toggles one, Shift-click a range,
@@ -335,6 +336,9 @@ pub struct App {
     discord_enabled: bool,
     /// Last state sent to Discord, to send only real changes.
     discord_sent: Option<crate::discord::Presence>,
+    discord_user: Option<String>,
+    discord_busy: Arc<AtomicBool>,
+    discord_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
     /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
     lastfm_user: Option<String>,
     lastfm_busy: Arc<AtomicBool>,
@@ -427,6 +431,8 @@ pub struct App {
     autoplay: bool,
     /// Turn loud tracks down to YouTube's loudness target.
     normalize: bool,
+    /// Match native sample rate, prefer 32-bit float, and bypass normalization/crossfade.
+    bit_perfect: bool,
     log_volume: bool,
     high_quality: bool,
     /// Play an official music video as its song version when one is found.
@@ -439,6 +445,14 @@ pub struct App {
     output_devices: Vec<crate::audio::OutputDevice>,
     radio_pending: bool,
     seek_drag: Option<f32>,
+    /// When the current track began playing (for the 8 s read-ahead prefetch delay).
+    play_started_at: Option<std::time::Instant>,
+    /// `(generation, video_id)` already sent to `Req::Prefetch`.
+    prefetched_for: Option<(u64, String)>,
+    /// `(generation, video_id)` already sent to `Req::WarmUrl` (`i + 2` lookahead).
+    warmed_for: Option<(u64, String)>,
+    /// Max LRU audio disk cache size in MB (0 = disabled).
+    audio_cache_mb: u64,
 
     // visuals
     art_key: Option<String>,
@@ -466,6 +480,8 @@ pub struct App {
     signature_waiting: std::collections::HashSet<String>,
     /// Settings › Playback: the listener's hi-res addon links, in the order given.
     hires_sources: Vec<String>,
+    spotify_client_id: String,
+    show_spotify_client_id: bool,
     /// The "+ Add a source" row is open.
     hires_adding: bool,
     /// What's typed in that row, before it's added.
@@ -491,6 +507,7 @@ pub struct App {
     pub adaptive_eval_at: f64,
     anim_bg: bool,
     reactive_bg: bool,
+    reduced_motion: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
     sponsorblock: bool,
     /// Crossfade between songs, and over how many seconds.
@@ -523,6 +540,7 @@ pub struct App {
     /// Mouse-wheel distance still to be scrolled (smooth scrolling).
     wheel_pending: egui::Vec2,
     wheel_mods: egui::Modifiers,
+    last_scroll: f64,
 
     // now playing
     np_open: bool,
@@ -548,6 +566,7 @@ pub struct App {
     // account / misc
     logged_in: bool,
     pub spotify_logged_in: bool,
+    pub spotify_signing_in: bool,
     pub spotify_user: Option<crate::spotify::UserProfile>,
     /// The Spotify transfer, running on the network runtime.
     transfer: Arc<crate::transfer::Transfer>,
@@ -660,14 +679,20 @@ impl App {
         // and keep the Start menu link pointing at this exe.
         crate::appicon::sync_shortcuts(app_icon, backend.data_dir());
         crate::downloads::init(backend.data_dir(), &get("download_dir").unwrap_or_default());
+        let audio_cache_mb = get("audio_cache_mb").and_then(|v| v.parse::<u64>().ok()).unwrap_or(512);
+        crate::audio_cache::init(backend.data_dir(), audio_cache_mb.saturating_mul(1024 * 1024));
         crate::lastfm::init(backend.data_dir());
         let logged_in = backend.is_logged_in();
+        let spotify_logged_in = backend.is_spotify_logged_in();
         // Before any request: a song started at launch (dev hooks) must see this setting.
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
         // Before any request: a song started at launch must see the hi-res source too.
         let hires_source = get("hires_source").unwrap_or_default();
         let hires_sources: Vec<String> = hires_source.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
         backend.set_hires_source(&hires_sources.join("\n"));
+        let spotify_client_id = get("spotify_client_id").unwrap_or_default();
+        let show_spotify_client_id = !spotify_client_id.trim().is_empty();
+        backend.set_spotify_client_id(&spotify_client_id);
         let prefer_atmos = get("prefer_atmos").is_some_and(|v| v == "1");
         backend.set_prefer_atmos(prefer_atmos);
         backend.request(Req::Home(None));
@@ -680,14 +705,24 @@ impl App {
             let b = backend.clone();
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
+        let discord_user = crate::discord::saved_user(backend.data_dir());
+        let discord = discord_enabled
+            .then(|| {
+                let b = backend.clone();
+                crate::discord::Discord::spawn(backend.http(), backend.data_dir().to_path_buf(), Arc::new(move || b.wake()))
+            })
+            .flatten();
         let mut app = Self {
             backend,
             audio,
             ch,
             media,
-            discord: discord_enabled.then(crate::discord::Discord::spawn).flatten(),
+            discord,
             discord_enabled,
             discord_sent: None,
+            discord_user,
+            discord_busy: Default::default(),
+            discord_result: Default::default(),
             lastfm_user: crate::lastfm::user(),
             lastfm_busy: Default::default(),
             lastfm_result: Default::default(),
@@ -700,7 +735,13 @@ impl App {
             queue_source: None,
             play_pending: None,
             bg,
-            page: Page::Home,
+            page: match dev_var("YTM_PAGE") {
+                Some("search") => Page::Search(String::new()),
+                Some("explore") | Some("new") => Page::New,
+                Some("library") => Page::Library(LibTab::Playlists),
+                Some("settings") => Page::Settings,
+                _ => Page::Home,
+            },
             back: Vec::new(),
             forward: Vec::new(),
             page_changed: 0.0,
@@ -747,6 +788,7 @@ impl App {
             recoveries: 0,
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
             normalize: get("normalize").is_none_or(|v| v == "1"),
+            bit_perfect: get("bit_perfect").is_none_or(|v| v == "1"),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
             high_quality: get("high_quality").is_none_or(|v| v == "1"),
             play_songs: get("play_songs").is_none_or(|v| v == "1"),
@@ -792,6 +834,10 @@ impl App {
             media_cover: Default::default(),
             radio_pending: false,
             seek_drag: None,
+            play_started_at: None,
+            prefetched_for: None,
+            warmed_for: None,
+            audio_cache_mb,
             art_key: None,
             apple_artists: Default::default(),
             apple_covers: Default::default(),
@@ -804,6 +850,8 @@ impl App {
             signature_missed: Default::default(),
             signature_waiting: Default::default(),
             hires_sources,
+            spotify_client_id,
+            show_spotify_client_id,
             hires_adding: false,
             hires_draft: String::new(),
             hires_focus: false,
@@ -825,6 +873,7 @@ impl App {
             adaptive_eval_at: 0.0,
             anim_bg: get("anim_bg").is_none_or(|v| v == "1"),
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
+            reduced_motion: get("reduced_motion").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             crossfade: get("crossfade").is_some_and(|v| v == "1"),
             automix: get("automix").is_some_and(|v| v == "1"),
@@ -843,7 +892,8 @@ impl App {
             forgetting: None,
             wheel_pending: egui::Vec2::ZERO,
             wheel_mods: egui::Modifiers::NONE,
-            np_open: false,
+            last_scroll: 0.0,
+            np_open: dev_var("YTM_NP").is_some_and(|v| v == "1"),
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             queue_open: false,
             fullscreen: false,
@@ -858,7 +908,8 @@ impl App {
             lyric_clock: Default::default(),
             record_angle: 0.0,
             logged_in,
-            spotify_logged_in: false,
+            spotify_logged_in,
+            spotify_signing_in: false,
             spotify_user: None,
             signing_in: Default::default(),
             transfer: transfer_handle,
@@ -931,6 +982,7 @@ impl App {
         }
         jam::dev_hooks(&mut app);
         app.audio.set_normalize(app.normalize);
+        app.audio.set_bit_perfect(app.bit_perfect);
         app.set_crossfade();
         app
     }
@@ -1227,7 +1279,7 @@ impl App {
 
     /// Height of the bottom player area: the capsule's 56 points plus the margin it
     /// floats on.
-    fn bar_height(&self) -> f32 {
+    pub(super) fn bar_height(&self) -> f32 {
         86.0
     }
 
@@ -1248,6 +1300,7 @@ impl eframe::App for App {
         self.tick_adaptive_perf(now);
         self.sync_look();
         self.pump(now);
+        self.drive_prefetch();
         self.skip_segments(ctx, now);
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
@@ -1276,9 +1329,12 @@ impl eframe::App for App {
         jam::dev_script(self, ctx, now);
         // Drain any incoming Spotify auth callbacks (from Android deep link or loopback)
         let rx = crate::spotify::auth::auth_callback_receiver();
-        while let Ok((code, state, _err)) = rx.try_recv() {
+        while let Ok((code, state, err)) = rx.try_recv() {
             if !code.is_empty() {
                 self.backend.request(Req::SpotifyExchangeCode { code, state });
+            } else if !err.is_empty() {
+                self.spotify_signing_in = false;
+                self.toast(format!("Spotify sign-in cancelled or failed: {err}"));
             }
         }
         if self.page_changed < 0.0 {
@@ -1347,7 +1403,11 @@ impl eframe::App for App {
         // smooth). Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
         let playing = self.playing();
         let eff_mode = self.effective_perf_mode();
-        if self.window_hidden {
+        let now = ctx.input(|i| i.time);
+        let is_scrolling = (now - self.last_scroll) < 0.35 || self.wheel_pending.length() > 0.5;
+        if is_scrolling || ctx.input(|i| i.pointer.is_decidedly_dragging() || i.smooth_scroll_delta != egui::Vec2::ZERO) {
+            ctx.request_repaint();
+        } else if self.window_hidden {
             // In the tray, minimized, or Android background: nothing to draw, only player bookkeeping.
             let idle_dur = match eff_mode {
                 PerfMode::Low => if playing { Duration::from_millis(1000) } else { Duration::from_secs(4) },
@@ -1395,6 +1455,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        theme::set_reduced_motion(&ctx, self.reduced_motion);
         self.shortcuts(&ctx);
         let now = ctx.input(|i| i.time);
         let screen = ctx.content_rect();
@@ -1402,7 +1463,7 @@ impl eframe::App for App {
         self.sync_look();
         let look = self.look();
         // Now playing is dark; once it's most of the way up, so is the player bar under it.
-        let np = theme::anim_bool(&ctx, "np-open", self.np_open && self.current().is_some(), 0.42);
+        let np = theme::anim_bool(&ctx, "np-open", self.np_open && (self.current().is_some() || self.shown().is_some()), 0.42);
         let light = self.light_pages(&ctx) && np < 0.5 && !self.fullscreen;
         theme::set_mode(&ctx, light);
         if self.chrome_applied.as_deref() != Some(look.id.as_str()) {
@@ -1624,11 +1685,13 @@ impl eframe::App for App {
         });
         storage.set_string("account_cache", cache.and_then(|c| serde_json::to_string(&c).ok()).unwrap_or_default());
         storage.set_string("normalize", b(self.normalize));
+        storage.set_string("bit_perfect", b(self.bit_perfect));
         storage.set_string("log_volume", b(self.log_volume));
         storage.set_string("high_quality", b(self.high_quality));
         storage.set_string("play_songs", b(self.play_songs));
         let folder = crate::downloads::folder();
         storage.set_string("download_dir", if folder == crate::downloads::default_folder() { String::new() } else { folder.display().to_string() });
+        storage.set_string("audio_cache_mb", self.audio_cache_mb.to_string());
         let (device, device_name) = self.output_device.clone().unzip();
         storage.set_string("output_device", device.unwrap_or_default());
         storage.set_string("output_device_name", device_name.unwrap_or_default());
@@ -1679,8 +1742,10 @@ impl eframe::App for App {
         storage.set_string("perf_mode", self.perf_mode.as_str().to_owned());
         storage.set_string("anim_bg", b(self.anim_bg));
         storage.set_string("reactive_bg", b(self.reactive_bg));
+        storage.set_string("reduced_motion", b(self.reduced_motion));
         storage.set_string("signature_api", self.signature_api.clone());
         storage.set_string("hires_source", self.hires_sources.join("\n"));
+        storage.set_string("spotify_client_id", self.spotify_client_id.trim().to_owned());
         storage.set_string("prefer_atmos", b(self.prefer_atmos));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("crossfade", b(self.crossfade));
@@ -1820,31 +1885,40 @@ fn fit_window_to_monitor(ctx: &egui::Context, force_default: bool) -> bool {
 /// Touchpads already report smooth pixel deltas and pass through untouched, as does
 /// Ctrl+wheel zoom.
 fn smooth_wheel(app: &mut App, ctx: &egui::Context, raw: &mut egui::RawInput) {
-    const NOTCH_PX: f32 = 70.0;
-    const GLIDE: f32 = 0.06; // time constant, seconds (settles in ~0.18 s)
+    const NOTCH_PX: f32 = 120.0;
+    const GLIDE: f32 = 0.09; // time constant, seconds (settles in ~0.27 s)
     let viewport_h = raw.screen_rect.map_or(800.0, |r| r.height());
+    let now = raw.time.unwrap_or(0.0);
+    let mut scrolled = false;
     raw.events.retain(|e| match e {
         egui::Event::MouseWheel { unit, delta, modifiers, .. } if !modifiers.command && !modifiers.ctrl => {
             let px = match unit {
                 egui::MouseWheelUnit::Line => *delta * NOTCH_PX,
                 egui::MouseWheelUnit::Page => *delta * viewport_h * 0.8,
-                egui::MouseWheelUnit::Point => return true,
+                egui::MouseWheelUnit::Point => {
+                    scrolled = true;
+                    return true;
+                }
             };
-            // Reversing direction cancels the remaining glide instead of fighting it.
-            if app.wheel_pending.y * px.y < 0.0 || app.wheel_pending.x * px.x < 0.0 {
-                app.wheel_pending = egui::Vec2::ZERO;
+            // Reversing direction smoothly dampens previous inertia rather than abruptly cutting off
+            if (app.wheel_pending.y * px.y < 0.0) || (app.wheel_pending.x * px.x < 0.0) {
+                app.wheel_pending *= 0.2;
             }
             app.wheel_pending += px;
             app.wheel_mods = *modifiers;
+            scrolled = true;
             false
         }
         _ => true,
     });
+    if scrolled {
+        app.last_scroll = now;
+    }
     if app.wheel_pending.length() < 0.5 {
         app.wheel_pending = egui::Vec2::ZERO;
         return;
     }
-    let dt = raw.predicted_dt.clamp(0.001, 0.05);
+    let dt = raw.predicted_dt.clamp(0.008, 0.033);
     let step = app.wheel_pending * (1.0 - (-dt / GLIDE).exp());
     app.wheel_pending -= step;
     raw.events.push(egui::Event::MouseWheel {
@@ -1854,6 +1928,7 @@ fn smooth_wheel(app: &mut App, ctx: &egui::Context, raw: &mut egui::RawInput) {
         modifiers: app.wheel_mods,
         source: egui::MouseWheelSource::Wheel,
     });
+    app.last_scroll = now;
     ctx.request_repaint();
 }
 

@@ -6,18 +6,152 @@ use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 
 // ------------------------------------------------------------------ colours
 
+pub mod nuvia {
+    use egui::{Color32, Pos2, Rect, Stroke, Vec2, vec2};
+
+    // Canvas & Surfaces
+    pub const BG: Color32 = Color32::from_rgb(237, 234, 251);       // #EDEAFB Soft Lilac
+    pub const BG_GRID: Color32 = Color32::from_rgb(221, 215, 245);  // #DDD7F5 Grid Lines
+    pub const SURFACE: Color32 = Color32::WHITE;                     // #FFFFFF Pure White
+    pub const SURFACE_MUTED: Color32 = Color32::from_rgb(246, 244, 253);
+
+    // Dark Mode Canvas & Surfaces
+    pub const BG_DARK: Color32 = Color32::from_rgb(19, 18, 26);
+    pub const BG_GRID_DARK: Color32 = Color32::from_rgb(37, 34, 51);
+    pub const SURFACE_DARK: Color32 = Color32::from_rgb(29, 27, 38);
+
+    // Ink & Boundaries (Pitch Black Neobrutalism)
+    pub const INK: Color32 = Color32::from_rgb(18, 18, 23);          // #121217
+    pub const INK_DIM: Color32 = Color32::from_rgb(84, 82, 102);     // #545266
+    pub const INK_FAINT: Color32 = Color32::from_rgb(94, 90, 114);   // #5E5A72 (>= 4.5:1 on BG & cards)
+    pub const INK_LIGHT_TEXT: Color32 = Color32::from_rgb(250, 248, 255);
+
+    // The 5 Iconic Nuvia Pastel Accents
+    pub const DREAM_LILAC: Color32 = Color32::from_rgb(192, 178, 247);  // #C0B2F7
+    pub const GOLDEN_BLUSH: Color32 = Color32::from_rgb(255, 184, 132); // #FFB884
+    pub const SKY_DRIFT: Color32 = Color32::from_rgb(153, 226, 248);    // #99E2F8
+    pub const COTTON_CANDY: Color32 = Color32::from_rgb(255, 164, 213); // #FFA4D5
+    pub const LIME_BLOOM: Color32 = Color32::from_rgb(210, 255, 117);   // #D2FF75
+
+    pub const ACCENTS: [Color32; 5] = [
+        DREAM_LILAC,
+        GOLDEN_BLUSH,
+        SKY_DRIFT,
+        COTTON_CANDY,
+        LIME_BLOOM,
+    ];
+
+    pub fn accent_by_index(idx: usize) -> Color32 {
+        ACCENTS[idx % ACCENTS.len()]
+    }
+
+    // Geometry & Stroke tokens
+    pub const BORDER_CARD: f32 = 1.8;
+    pub const BORDER_BUTTON: f32 = 1.8;
+    pub const BORDER_BADGE: f32 = 1.4;
+    pub const BORDER_PANEL: f32 = 2.0;
+
+    pub const SHADOW_CARD: Vec2 = vec2(3.5, 3.5);
+    pub const SHADOW_BUTTON: Vec2 = vec2(2.5, 2.5);
+    pub const SHADOW_BADGE: Vec2 = vec2(1.8, 1.8);
+    pub const SHADOW_MODAL: Vec2 = vec2(5.5, 5.5);
+
+    pub const RADIUS_CARD: f32 = 18.0;
+    pub const RADIUS_THUMB: f32 = 12.0;
+    pub const RADIUS_PILL: f32 = 999.0;
+    pub const RADIUS_INPUT: f32 = 16.0;
+    pub const RADIUS_MODAL: f32 = 20.0;
+
+    /// Subtle Nuvia graph-paper grid lines on canvas
+    pub fn paint_grid(painter: &egui::Painter, rect: Rect, spacing: f32, grid_color: Color32) {
+        let x_start = (rect.left() / spacing).floor() * spacing;
+        let mut x = x_start;
+        while x <= rect.right() {
+            if x >= rect.left() {
+                painter.vline(x, rect.y_range(), Stroke::new(1.0, grid_color));
+            }
+            x += spacing;
+        }
+        let y_start = (rect.top() / spacing).floor() * spacing;
+        let mut y = y_start;
+        while y <= rect.bottom() {
+            if y >= rect.top() {
+                painter.hline(rect.x_range(), y, Stroke::new(1.0, grid_color));
+            }
+            y += spacing;
+        }
+    }
+
+    /// Neobrutalist card with crisp hard drop shadow and pitch-black border
+    pub fn paint_card(
+        painter: &egui::Painter,
+        rect: Rect,
+        radius: f32,
+        fill: Color32,
+        border_color: Color32,
+        border_width: f32,
+        shadow_offset: Vec2,
+        shadow_color: Color32,
+    ) {
+        if shadow_offset.length_sq() > 0.01 {
+            let shadow_r = rect.translate(shadow_offset);
+            painter.rect_filled(shadow_r, radius, shadow_color);
+        }
+        painter.rect_filled(rect, radius, fill);
+        if border_width > 0.0 {
+            painter.rect_stroke(rect, radius, Stroke::new(border_width, border_color), egui::StrokeKind::Inside);
+        }
+    }
+
+    /// Neobrutalist pill with hard drop shadow and pitch-black border
+    pub fn paint_pill(
+        painter: &egui::Painter,
+        rect: Rect,
+        fill: Color32,
+        border_color: Color32,
+        border_width: f32,
+        shadow_offset: Vec2,
+        shadow_color: Color32,
+    ) {
+        let r = rect.height() / 2.0;
+        paint_card(painter, rect, r, fill, border_color, border_width, shadow_offset, shadow_color);
+    }
+
+    /// Neobrutalist circle with hard drop shadow and pitch-black border
+    pub fn paint_circle(
+        painter: &egui::Painter,
+        center: Pos2,
+        radius: f32,
+        fill: Color32,
+        border_color: Color32,
+        border_width: f32,
+        shadow_offset: Vec2,
+        shadow_color: Color32,
+    ) {
+        if shadow_offset.length_sq() > 0.01 {
+            painter.circle_filled(center + shadow_offset, radius, shadow_color);
+        }
+        painter.circle_filled(center, radius, fill);
+        if border_width > 0.0 {
+            painter.circle_stroke(center, radius, Stroke::new(border_width, border_color));
+        }
+    }
+}
+
 /// Base surface under the animated background (seen while it fades in).
-const BG: Color32 = Color32::from_rgb(12, 10, 14);
-const TEXT: Color32 = Color32::from_rgb(242, 240, 245);
-const TEXT_DIM: Color32 = Color32::from_rgb(178, 172, 186);
-const TEXT_FAINT: Color32 = Color32::from_rgb(130, 124, 140);
-/// Light mode's counterparts.
-const BG_LIGHT: Color32 = Color32::from_rgb(246, 244, 248);
-const TEXT_LIGHT: Color32 = Color32::from_rgb(22, 20, 26);
-const TEXT_DIM_LIGHT: Color32 = Color32::from_rgb(86, 82, 94);
-const TEXT_FAINT_LIGHT: Color32 = Color32::from_rgb(124, 118, 132);
-/// Default accent until a cover provides one (notMusic pink).
-pub const RED: Color32 = Color32::from_rgb(0xFA, 0x58, 0x6A);
+const BG: Color32 = Color32::from_rgb(19, 18, 26);
+const TEXT: Color32 = Color32::from_rgb(250, 248, 255);
+const TEXT_DIM: Color32 = Color32::from_rgb(179, 174, 204);
+const TEXT_FAINT: Color32 = Color32::from_rgb(154, 148, 178); // >= 4.5:1 on SURFACE_DARK & cards
+
+/// Light mode's counterparts (Nuvia).
+const BG_LIGHT: Color32 = nuvia::BG;
+const TEXT_LIGHT: Color32 = nuvia::INK;
+const TEXT_DIM_LIGHT: Color32 = nuvia::INK_DIM;
+const TEXT_FAINT_LIGHT: Color32 = nuvia::INK_FAINT;
+
+/// Default brand accent (Lime Bloom in Nuvia).
+pub const RED: Color32 = nuvia::LIME_BLOOM;
 
 /// Light or dark, as the app picked it for what's being drawn (see `set_mode`): the
 /// colours below follow it. Now playing always draws dark, over the album art.
@@ -25,6 +159,10 @@ static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 
 pub fn light() -> bool {
     LIGHT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn is_dark() -> bool {
+    !light()
 }
 
 /// Draw what follows light or dark: the colours here and egui's style (menus, fields,
@@ -52,6 +190,41 @@ pub fn text_faint() -> Color32 {
     if light() { TEXT_FAINT_LIGHT } else { TEXT_FAINT }
 }
 
+/// Accessible semantic error text/icon color (>= 5:1 on light & dark surfaces).
+pub fn error_ink() -> Color32 {
+    if light() { Color32::from_rgb(180, 30, 48) } else { Color32::from_rgb(255, 122, 136) }
+}
+
+/// Accessible semantic success text/icon color (>= 5:1 on light & dark surfaces).
+pub fn success_ink() -> Color32 {
+    if light() { Color32::from_rgb(18, 110, 56) } else { Color32::from_rgb(100, 220, 140) }
+}
+
+/// WCAG 2.x relative luminance (0.0..1.0).
+pub fn relative_luminance(c: Color32) -> f32 {
+    let lin = |u: u8| {
+        let s = u as f32 / 255.0;
+        if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+/// Pick dark ink or light ink for maximum WCAG contrast against `bg`.
+pub fn contrast_ink(bg: Color32) -> Color32 {
+    let l_bg = relative_luminance(bg);
+    let ratio = |fg: Color32| {
+        let l_fg = relative_luminance(fg);
+        (l_bg.max(l_fg) + 0.05) / (l_bg.min(l_fg) + 0.05)
+    };
+    if ratio(nuvia::INK) >= ratio(nuvia::INK_LIGHT_TEXT) { nuvia::INK } else { nuvia::INK_LIGHT_TEXT }
+}
+
+/// Draw a Nuvia `:focus-visible` outline outside `rect` when keyboard-focused.
+pub fn focus_ring(painter: &egui::Painter, rect: egui::Rect, radius: f32) {
+    let ring_color = if light() { Color32::from_rgb(90, 60, 210) } else { nuvia::LIME_BLOOM };
+    painter.rect_stroke(rect.expand(2.5), radius + 2.5, egui::Stroke::new(2.0, ring_color), egui::StrokeKind::Outside);
+}
+
 /// The window's base colour, under the background.
 pub fn bg() -> Color32 {
     if light() { BG_LIGHT } else { BG }
@@ -64,7 +237,7 @@ pub fn menu_fill() -> Color32 {
 
 /// Dialogs and cards that float over the page.
 pub fn surface_fill() -> Color32 {
-    if light() { Color32::from_rgb(252, 251, 253) } else { Color32::from_rgb(28, 24, 32) }
+    if light() { nuvia::SURFACE } else { nuvia::SURFACE_DARK }
 }
 
 /// Theme preset multiplier for every glass surface (f32 bits; 1.0 by default).
@@ -129,6 +302,14 @@ impl Appearance {
 
     /// Whether this means light, given the system's mode as eframe reports it.
     pub fn is_light(self, ctx: &egui::Context) -> bool {
+        if let Ok(v) = std::env::var("YTM_APPEARANCE") {
+            if v.eq_ignore_ascii_case("light") {
+                return true;
+            }
+            if v.eq_ignore_ascii_case("dark") {
+                return false;
+            }
+        }
         match self {
             Self::Light => true,
             Self::Dark => false,
@@ -270,12 +451,30 @@ pub fn ease_in_out(t: f32) -> f32 {
 /// for how snappy the app feels. (Lyrics keep their own timing.)
 pub const SPEED: f32 = 0.65;
 
+static REDUCED_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn reduced_motion() -> bool {
+    REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed)
+        || std::env::var_os("YTM_REDUCED_MOTION").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+pub fn set_reduced_motion(ctx: &egui::Context, on: bool) {
+    let was = REDUCED_MOTION.swap(on, std::sync::atomic::Ordering::Relaxed);
+    if was != on {
+        ctx.global_style_mut(|s| s.animation_time = if on { 0.0 } else { 0.18 * SPEED });
+    }
+}
+
 /// Animate toward `target` (eased), keyed by `id`. Requests repaints while moving.
 pub fn anim(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, target: f32, secs: f32) -> f32 {
-    ctx.animate_value_with_time(egui::Id::unique(id), target, secs * SPEED)
+    let dur = if reduced_motion() { 0.0 } else { secs * SPEED };
+    ctx.animate_value_with_time(egui::Id::unique(id), target, dur)
 }
 
 pub fn anim_bool(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, on: bool, secs: f32) -> f32 {
+    if reduced_motion() {
+        return if on { 1.0 } else { 0.0 };
+    }
     ease_out(ctx.animate_bool_with_time(egui::Id::unique(id), on, secs * SPEED))
 }
 
@@ -866,22 +1065,14 @@ pub fn apply_chrome(ctx: &egui::Context, p: &crate::preset::Preset) {
 pub fn install_style(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     ctx.global_style_mut(|s| {
+        s.always_scroll_the_only_direction = false;
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(14.0, 7.0);
         let mut scroll = egui::style::ScrollStyle::floating();
-        // Fast kinetic decay on mobile/Android (0.08s, stop_distance: 2.0) prevents endless glide / skiing.
-        #[cfg(target_os = "android")]
-        {
-            scroll.kinetic.decay_time = 0.08;
-            scroll.kinetic.stop_distance = 2.0;
-            scroll.kinetic.rubber_band = true;
-        }
-        #[cfg(not(target_os = "android"))]
-        if ctx.content_rect().width() < 640.0 {
-            scroll.kinetic.decay_time = 0.08;
-            scroll.kinetic.stop_distance = 2.0;
-            scroll.kinetic.rubber_band = true;
-        }
+        // Natural kinetic scroll physics across platforms: smooth coasting and gentle deceleration.
+        scroll.kinetic.decay_time = 0.38;
+        scroll.kinetic.stop_distance = 0.5;
+        scroll.kinetic.rubber_band = true;
         s.spacing.scroll = scroll;
         s.text_styles.insert(egui::TextStyle::Body, regular(14.0));
         s.text_styles.insert(egui::TextStyle::Button, semibold(14.0));
@@ -889,40 +1080,64 @@ pub fn install_style(ctx: &egui::Context) {
         s.text_styles.insert(egui::TextStyle::Small, regular(12.0));
         s.visuals = visuals();
         s.interaction.selectable_labels = false;
-        s.animation_time = 0.18 * SPEED;
+        s.animation_time = if reduced_motion() { 0.0 } else { 0.18 * SPEED };
     });
 }
 
 /// egui's colours and shapes for the current mode and the active preset's chrome.
 fn visuals() -> egui::Visuals {
-    let p = crate::preset::active();
     let mut v = if light() { egui::Visuals::light() } else { egui::Visuals::dark() };
     v.panel_fill = bg();
     v.window_fill = surface_fill();
-    v.extreme_bg_color = glass(0.08);
+    v.extreme_bg_color = if light() { Color32::from_rgb(240, 237, 252) } else { Color32::from_rgb(32, 29, 42) };
     v.override_text_color = Some(text());
-    v.selection.bg_fill = with_alpha(RED, if light() { 0.3 } else { 0.5 });
+    v.selection.bg_fill = with_alpha(nuvia::LIME_BLOOM, if light() { 0.65 } else { 0.4 });
     v.hyperlink_color = text();
     v.interact_cursor = Some(egui::CursorIcon::PointingHand);
-    let pr = egui::CornerRadius::same(p.app.panel_radius.clamp(0.0, 32.0) as u8);
+    let pr = egui::CornerRadius::same(nuvia::RADIUS_CARD as u8);
     v.window_corner_radius = pr;
     v.menu_corner_radius = pr;
-    v.window_stroke = egui::Stroke::new(1.0, glass(0.08));
-    v.popup_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: shade(if light() { 0.16 } else { 0.5 }) };
-    let r = egui::CornerRadius::same(p.chrome.radius.clamp(2.0, 28.0) as u8);
+    v.window_stroke = egui::Stroke::new(nuvia::BORDER_CARD, nuvia::INK);
+    v.popup_shadow = egui::epaint::Shadow { offset: [3, 4], blur: 0, spread: 0, color: nuvia::INK };
+    let r = egui::CornerRadius::same(nuvia::RADIUS_INPUT as u8);
     for (w, fill) in [
-        (&mut v.widgets.inactive, glass(0.08)),
-        (&mut v.widgets.hovered, glass(0.14)),
-        (&mut v.widgets.active, glass(0.2)),
-        (&mut v.widgets.open, glass(0.14)),
+        (&mut v.widgets.inactive, if light() { nuvia::SURFACE } else { nuvia::SURFACE_DARK }),
+        (&mut v.widgets.hovered, if light() { Color32::from_rgb(245, 243, 255) } else { Color32::from_rgb(42, 38, 54) }),
+        (&mut v.widgets.active, if light() { nuvia::DREAM_LILAC } else { Color32::from_rgb(55, 50, 72) }),
+        (&mut v.widgets.open, if light() { nuvia::DREAM_LILAC } else { Color32::from_rgb(48, 44, 62) }),
     ] {
         w.bg_fill = fill;
         w.weak_bg_fill = fill;
-        w.bg_stroke = egui::Stroke::NONE;
+        w.bg_stroke = egui::Stroke::new(nuvia::BORDER_BUTTON, nuvia::INK);
         w.corner_radius = r;
         w.fg_stroke.color = text();
     }
-    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, glass(0.08));
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.2, nuvia::INK);
+    v.widgets.noninteractive.corner_radius = r;
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+        let la = relative_luminance(a);
+        let lb = relative_luminance(b);
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn wcag_tokens_meet_aa() {
+        assert!(contrast_ratio(nuvia::INK_FAINT, nuvia::BG) >= 4.5);
+        assert!(contrast_ratio(nuvia::INK_FAINT, nuvia::SURFACE) >= 4.5);
+        assert!(contrast_ratio(TEXT_FAINT, nuvia::SURFACE_DARK) >= 4.5);
+        assert!(contrast_ratio(Color32::from_rgb(180, 30, 48), nuvia::SURFACE) >= 4.5);
+        assert!(contrast_ratio(Color32::from_rgb(255, 122, 136), nuvia::SURFACE_DARK) >= 4.5);
+        assert!(contrast_ratio(Color32::from_rgb(18, 110, 56), nuvia::SURFACE) >= 4.5);
+        assert_eq!(contrast_ink(nuvia::LIME_BLOOM), nuvia::INK);
+        assert_eq!(contrast_ink(nuvia::DREAM_LILAC), nuvia::INK);
+        assert_eq!(contrast_ink(nuvia::SURFACE_DARK), nuvia::INK_LIGHT_TEXT);
+    }
 }
 

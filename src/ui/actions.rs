@@ -295,9 +295,18 @@ impl App {
             self.set_fullscreen(ctx, !self.fullscreen);
         }
         if esc {
-            if self.fullscreen {
+            if self.dialog.is_some() || self.notes_dialog.is_some() {
+                // Modals handle Escape in their own draw pass.
+            } else if self.search_focused && !self.suggestions.1.is_empty() {
+                self.search_focused = false;
+                self.suggestions = Default::default();
+            } else if self.queue_open && !self.np_open {
+                self.queue_open = false;
+            } else if self.selection.on(&self.page) {
+                self.selection.clear();
+            } else if self.fullscreen {
                 self.set_fullscreen(ctx, false);
-            } else {
+            } else if self.np_open {
                 self.np_open = false;
             }
         }
@@ -332,10 +341,10 @@ impl App {
 
 fn share_url(target: &Target) -> String {
     match target {
-        Target::Song(t) => format!("https://music.youtube.com/watch?v={}", t.id),
-        Target::Playlist(id) => format!("https://music.youtube.com/playlist?list={id}"),
-        Target::Album(id) => format!("https://music.youtube.com/browse/{id}"),
-        Target::Artist(id) => format!("https://music.youtube.com/channel/{id}"),
+        Target::Song(t) => format!("https://open.spotify.com/track/{}", t.id),
+        Target::Playlist(id) => format!("https://open.spotify.com/playlist/{id}"),
+        Target::Album(id) => format!("https://open.spotify.com/album/{id}"),
+        Target::Artist(id) => format!("https://open.spotify.com/artist/{id}"),
     }
 }
 
@@ -344,11 +353,11 @@ mod share_tests {
     use super::*;
 
     #[test]
-    fn shares_youtube_music_urls() {
+    fn shares_spotify_urls() {
         let song = Track { id: "abc123".into(), title: String::new(), artists: vec![], album: None, duration: None, thumbs: vec![], track_nr: None, plays: None, music_video: false };
-        assert_eq!(share_url(&Target::Song(song)), "https://music.youtube.com/watch?v=abc123");
-        assert_eq!(share_url(&Target::Playlist("PL123".into())), "https://music.youtube.com/playlist?list=PL123");
-        assert_eq!(share_url(&Target::Album("MPRE123".into())), "https://music.youtube.com/browse/MPRE123");
-        assert_eq!(share_url(&Target::Artist("UC123".into())), "https://music.youtube.com/channel/UC123");
+        assert_eq!(share_url(&Target::Song(song)), "https://open.spotify.com/track/abc123");
+        assert_eq!(share_url(&Target::Playlist("PL123".into())), "https://open.spotify.com/playlist/PL123");
+        assert_eq!(share_url(&Target::Album("MPRE123".into())), "https://open.spotify.com/album/MPRE123");
+        assert_eq!(share_url(&Target::Artist("UC123".into())), "https://open.spotify.com/artist/UC123");
     }
 }

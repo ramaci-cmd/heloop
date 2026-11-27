@@ -1201,12 +1201,17 @@ impl View {
             // Click a line to seek to it (the extension seeks to the line's time).
             let hit = block_rect.intersect(rect);
             if hit.is_positive() {
-                let resp = ui.interact(hit, ui.scope_id().with(("lyr-line", f.key, i)), egui::Sense::click());
-                if resp.clicked() && f.lyrics.sync != Sync::None {
+                let interactive = f.lyrics.sync != Sync::None;
+                let resp = ui.interact(hit, ui.scope_id().with(("lyr-line", f.key, i)), if interactive { egui::Sense::click() } else { egui::Sense::hover() });
+                let resp = super::widgets::named(resp, &f.lyrics.lines[li].text);
+                if interactive && resp.clicked() {
                     seek = Some(f.lyrics.lines[li].start as f64 / 1000.0);
                 }
-                if resp.hovered() {
+                if interactive && resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if interactive && resp.has_focus() {
+                    theme::focus_ring(ui.painter(), hit, 8.0);
                 }
             }
         }

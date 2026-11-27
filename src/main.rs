@@ -8,6 +8,7 @@ mod proxy;
 mod renderer;
 mod art;
 mod audio;
+mod audio_cache;
 mod backend;
 mod bidi;
 mod deeplink;
@@ -43,7 +44,17 @@ mod webmusic;
 mod ytdlp;
 mod ytm;
 mod vault;
+#[cfg(windows)]
+mod wasapi_exclusive;
 mod ytmapi;
+
+#[cfg(target_os = "android")]
+static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub fn android_app() -> Option<&'static winit::platform::android::activity::AndroidApp> {
+    ANDROID_APP.get()
+}
 
 use std::sync::{Arc, OnceLock};
 
@@ -70,6 +81,11 @@ fn main() -> eframe::Result {
         if flag == login::SPOTIFY_FLAG {
             logging::init_child(&data_dir(), "spotify");
             login::child_main(login::Site::Spotify, dir.into());
+            return Ok(());
+        }
+        if flag == login::DISCORD_FLAG {
+            logging::init_child(&data_dir(), "discord-login");
+            login::child_main(login::Site::Discord, dir.into());
             return Ok(());
         }
         if flag == turnstile::FLAG {
@@ -104,12 +120,15 @@ fn main() -> eframe::Result {
     // Dev hook: YTM_BACKGROUND opens the window off-screen, unfocused and off the
     // taskbar, so automated test runs don't pop up over whatever the user is doing.
     let background = std::env::var_os("YTM_BACKGROUND").is_some();
+    let mobile = std::env::var_os("YTM_MOBILE").is_some();
+    let size = if mobile { [412.0, 840.0] } else { DEFAULT_SIZE };
+    let min_size = if mobile { [320.0, 480.0] } else { MIN_SIZE };
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("notMusic")
         .with_app_id("notmusic")
         .with_maximized(false)
-        .with_inner_size(DEFAULT_SIZE)
-        .with_min_inner_size(MIN_SIZE)
+        .with_inner_size(size)
+        .with_min_inner_size(min_size)
         // Windows: the app draws its own title bar (see `ui::titlebar`).
         .with_decorations(!ui::custom_titlebar())
         .with_icon(appicon::get(appicon::load(&data_dir())).icon_data().expect("bundled icons are valid PNGs"));
@@ -123,7 +142,7 @@ fn main() -> eframe::Result {
             renderer::Renderer::OpenGl => eframe::Renderer::Glow,
             renderer::Renderer::Wgpu => eframe::Renderer::Wgpu,
         },
-        persist_window: !background,
+        persist_window: !background && !mobile,
         // Settings live with the rest of the data: beside the portable exe, or a
         // YTM_DATA_DIR profile (e.g. a clean signed-out one for screenshots).
         persistence_path: Some(data_dir().join("app.ron")),

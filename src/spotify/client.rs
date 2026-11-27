@@ -65,6 +65,10 @@ impl SpotifyClient {
         self.tokens = tokens;
     }
 
+    pub fn set_client_id(&mut self, client_id: String) {
+        self.client_id = client_id;
+    }
+
     pub fn tokens(&self) -> Option<&AuthTokens> {
         self.tokens.as_ref()
     }

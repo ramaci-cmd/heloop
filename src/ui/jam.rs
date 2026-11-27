@@ -68,6 +68,8 @@ pub struct Session {
     load_ms: u64,
     /// Steps of the YTM_JAM_SCRIPT dev hook already run.
     script_done: usize,
+    /// Inline confirmation step before ending the host's jam for everyone.
+    confirm_end: bool,
 }
 
 impl Session {
@@ -605,9 +607,9 @@ fn lobby(app: &mut App, ui: &mut Ui) {
         let hint = app.account_name.clone().unwrap_or_else(|| "Guest".to_owned());
         setting_row(ui, "Your name", Some("What others in the jam see."), |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(200.0, 36.0), Sense::hover());
-            ui.painter().rect_filled(rect, 10.0, theme::glass(0.08));
+            theme::nuvia::paint_card(ui.painter(), rect, 10.0, theme::surface_fill(), theme::nuvia::INK, 1.5, vec2(1.5, 1.5), theme::nuvia::INK);
             let inner = rect.shrink2(vec2(12.0, 4.0));
-            ui.put(
+            let name_edit = ui.put(
                 inner,
                 egui::TextEdit::singleline(&mut app.jam.name)
                     .hint_text(RichText::new(hint).color(theme::text_faint()))
@@ -617,6 +619,9 @@ fn lobby(app: &mut App, ui: &mut Ui) {
                     .align(egui::Align2::LEFT_CENTER)
                     .desired_width(inner.width()),
             );
+            if name_edit.has_focus() {
+                theme::focus_ring(ui.painter(), rect, 10.0);
+            }
         });
         divider(ui);
         setting_row(ui, "Host a jam", Some("You get a code and a link to share. You control playback."), |ui| {
@@ -636,7 +641,7 @@ fn lobby(app: &mut App, ui: &mut Ui) {
             join_now |= pill(ui, "Join", None, true).clicked();
             ui.add_space(10.0);
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
-            ui.painter().rect_filled(rect, 10.0, theme::glass(0.08));
+            theme::nuvia::paint_card(ui.painter(), rect, 12.0, theme::surface_fill(), theme::nuvia::INK, 1.5, vec2(1.5, 1.5), theme::nuvia::INK);
             let inner = rect.shrink2(vec2(14.0, 4.0));
             let edit = ui.put(
                 inner,
@@ -648,6 +653,9 @@ fn lobby(app: &mut App, ui: &mut Ui) {
                     .align(egui::Align2::LEFT_CENTER)
                     .desired_width(inner.width()),
             );
+            if edit.has_focus() {
+                theme::focus_ring(ui.painter(), rect, 12.0);
+            }
             if edit.changed() {
                 app.jam.error = None;
             }
@@ -659,7 +667,7 @@ fn lobby(app: &mut App, ui: &mut Ui) {
         }
         if let Some(e) = &app.jam.error {
             ui.add_space(8.0);
-            ui.label(RichText::new(e).font(theme::regular(13.0)).color(theme::RED));
+            ui.label(RichText::new(e).font(theme::regular(13.0)).color(theme::error_ink()));
         }
         ui.add_space(14.0);
     });
@@ -727,16 +735,33 @@ fn room(app: &mut App, ui: &mut Ui) {
             setting_row(ui, "Following the host", Some(desc), |_| {});
         }
         divider(ui);
-        let (title, desc, label) = if host {
-            ("End the jam", "Everyone leaves; your music keeps playing.", "End jam")
-        } else {
-            ("Leave the jam", "The music keeps playing here, on your own.", "Leave")
-        };
-        setting_row(ui, title, Some(desc), |ui| {
-            if pill(ui, label, Some(icon::LOG_OUT), false).clicked() {
+        if host {
+            let mut end_now = false;
+            setting_row(ui, "End the jam", Some("Everyone leaves; your music keeps playing."), |ui| {
+                if app.jam.confirm_end {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if pill(ui, "Cancel", None, false).clicked() {
+                            app.jam.confirm_end = false;
+                        }
+                        if pill(ui, "Confirm end", Some(icon::LOG_OUT), true).clicked() {
+                            end_now = true;
+                        }
+                    });
+                } else if pill(ui, "End jam", Some(icon::LOG_OUT), false).clicked() {
+                    app.jam.confirm_end = true;
+                }
+            });
+            if end_now {
                 leave(app);
             }
-        });
+        } else {
+            setting_row(ui, "Leave the jam", Some("The music keeps playing here, on your own."), |ui| {
+                if pill(ui, "Leave", Some(icon::LOG_OUT), false).clicked() {
+                    leave(app);
+                }
+            });
+        }
     });
 
     let n = app.jam.members.len();

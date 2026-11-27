@@ -23,7 +23,13 @@ impl App {
         self.discord_enabled = enabled;
         if enabled {
             if self.discord.is_none() {
-                self.discord = crate::discord::Discord::spawn();
+                let b = self.backend.clone();
+                self.discord = crate::discord::Discord::spawn(
+                    self.backend.http(),
+                    self.backend.data_dir().to_path_buf(),
+                    std::sync::Arc::new(move || b.wake()),
+                );
+                self.discord_sent = None;
             }
         } else {
             if let Some(discord) = self.discord.take() {
@@ -33,13 +39,107 @@ impl App {
         }
     }
 
+    pub(super) fn discord_sign_in(&mut self, ctx: &egui::Context) {
+        if self.discord_busy.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let (busy, result, backend, ctx) = (
+            self.discord_busy.clone(),
+            self.discord_result.clone(),
+            self.backend.clone(),
+            ctx.clone(),
+        );
+        let profile = backend.data_dir().join("discord-login-profile");
+        crate::login::spawn(crate::login::Site::Discord, profile.clone(), move |outcome| {
+            match outcome {
+                crate::login::Outcome::Cookie(token) => {
+                    let http = backend.http();
+                    let data_dir = backend.data_dir().to_path_buf();
+                    let b = backend.clone();
+                    backend.spawn(async move {
+                        let r = crate::discord::sign_in_with_token(&http, &data_dir, &token)
+                            .await
+                            .map_err(|e| format!("{e:#}"));
+                        crate::login::forget(&profile);
+                        *result.lock().unwrap() = Some(r);
+                        busy.store(false, Ordering::Relaxed);
+                        b.wake();
+                        ctx.request_repaint();
+                    });
+                }
+                crate::login::Outcome::Cancelled => {
+                    crate::login::forget(&profile);
+                    busy.store(false, Ordering::Relaxed);
+                    backend.wake();
+                    ctx.request_repaint();
+                }
+                crate::login::Outcome::Failed(e) => {
+                    crate::login::forget(&profile);
+                    *result.lock().unwrap() = Some(Err(e));
+                    busy.store(false, Ordering::Relaxed);
+                    backend.wake();
+                    ctx.request_repaint();
+                }
+            }
+        });
+    }
+
+    pub(super) fn discord_sign_in_token(&mut self, token: String) {
+        if self.discord_busy.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let (busy, result, backend) = (self.discord_busy.clone(), self.discord_result.clone(), self.backend.clone());
+        let http = backend.http();
+        let data_dir = backend.data_dir().to_path_buf();
+        self.backend.spawn(async move {
+            let r = crate::discord::sign_in_with_token(&http, &data_dir, &token)
+                .await
+                .map_err(|e| format!("{e:#}"));
+            *result.lock().unwrap() = Some(r);
+            busy.store(false, Ordering::Relaxed);
+            backend.wake();
+        });
+    }
+
+    pub(super) fn discord_sign_out(&mut self) {
+        crate::discord::sign_out(self.backend.data_dir());
+        self.discord_user = None;
+        self.discord_sent = None;
+        if let Some(d) = &self.discord {
+            d.refresh_auth(self.backend.data_dir());
+        }
+        self.toast("Disconnected from Discord");
+    }
+
     /// Mirror playback into Discord. Cheap enough to run every frame: it only sends on a
     /// new song, play/pause, a seek, or a newly learned duration.
     pub(super) fn sync_discord(&mut self) {
+        let result = self.discord_result.lock().unwrap().take();
+        if let Some(r) = result {
+            match r {
+                Ok(name) => {
+                    self.discord_user = Some(name.clone());
+                    self.discord_sent = None;
+                    if !self.discord_enabled {
+                        self.set_discord_enabled(true);
+                    } else if let Some(d) = &self.discord {
+                        d.refresh_auth(self.backend.data_dir());
+                    }
+                    self.toast(format!("Connected to Discord as {name}"));
+                }
+                Err(e) => self.toast(format!("Discord sign-in failed: {e}")),
+            }
+        }
         let Some(d) = &self.discord else { return };
-        let track = self.playing_track().filter(|_| self.playing() && !self.buffering);
+        let active = (self.playing() && !self.buffering) || self.backend.is_spotify_remote();
+        let track = self.playing_track().filter(|_| active);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
-        let start_ms = now - self.audio.status.position().as_millis() as i64;
+        let pos_ms = if self.playing() {
+            self.audio.status.position().as_millis() as i64
+        } else {
+            self.play_started_at.map_or(0, |t| t.elapsed().as_millis() as i64)
+        };
+        let start_ms = now - pos_ms;
         let dur = self.audio.status.duration_ms.load(Ordering::Relaxed) as i64;
         // Position ticks every 100 ms; only a jump of 2 s or more is a real seek.
         let same = match (track, &self.discord_sent) {

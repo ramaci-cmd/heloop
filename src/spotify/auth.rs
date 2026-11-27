@@ -70,6 +70,65 @@ pub fn parse_callback_url(url: &str) -> Option<(String, String)> {
     }
 }
 
+/// Spawns a background TCP listener on 127.0.0.1:<port> to capture the OAuth loopback redirect.
+pub fn listen_loopback_callback(port: u16) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ACTIVE: AtomicBool = AtomicBool::new(false);
+    if ACTIVE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                ACTIVE.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = Guard;
+
+        let listener = match std::net::TcpListener::bind(("127.0.0.1", port)) {
+            Ok(l) => l,
+            Err(e) => {
+                log::warn!("Could not bind loopback OAuth listener on port {port}: {e}");
+                return;
+            }
+        };
+        for stream in listener.incoming().flatten() {
+            use std::io::{Read, Write};
+            let mut stream = stream;
+            let mut buf = [0u8; 2048];
+            let Ok(n) = stream.read(&mut buf) else { continue };
+            let req_str = String::from_utf8_lossy(&buf[..n]);
+            let target = req_str
+                .lines()
+                .next()
+                .and_then(|l| l.split_whitespace().nth(1))
+                .unwrap_or("");
+            if !target.starts_with("/callback") {
+                let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                continue;
+            }
+            if let Some((code, state)) = parse_callback_url(target) {
+                on_auth_callback(code, state, String::new());
+            } else if let Some(err) = parse_callback_error(target) {
+                on_auth_callback(String::new(), String::new(), err);
+            }
+            let body = "<!DOCTYPE html><html><body style='font-family:sans-serif;background:#121212;color:#fff;text-align:center;padding:60px;'><h2>Signed in to notMusic!</h2><p style='color:#a7a7a7;'>You can close this tab and return to the app.</p></body></html>";
+            let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+            let _ = stream.write_all(response.as_bytes());
+            break;
+        }
+    });
+}
+
+fn parse_callback_error(url: &str) -> Option<String> {
+    let query = url.split_once('?')?.1;
+    query.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=')?;
+        (k == "error").then(|| v.to_owned())
+    })
+}
+
 pub fn generate_pkce_session(redirect_uri: String) -> PkceSession {
     PkceSession::new(redirect_uri)
 }
@@ -154,10 +213,12 @@ pub fn open_browser(url: &str) -> Result<()> {
     #[cfg(not(target_os = "android"))]
     {
         #[cfg(windows)]
-        {
-            let _ = std::process::Command::new("cmd")
-                .args(["/C", "start", "", url])
-                .spawn();
+        unsafe {
+            // ShellExecuteW passes '&' query parameters intact; `cmd /c start` splits on '&'.
+            use windows::Win32::UI::Shell::ShellExecuteW;
+            use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+            use windows::core::{HSTRING, w};
+            ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL);
         }
         #[cfg(target_os = "macos")]
         {
@@ -310,8 +371,11 @@ mod tests {
         let url = session.authorize_url("test_client_id");
         assert!(url.starts_with("https://accounts.spotify.com/authorize?"));
         assert!(url.contains("client_id=test_client_id"));
-        assert!(url.contains("response_type=code"));
-        assert!(url.contains("code_challenge_method=S256"));
+        assert!(url.contains("&response_type=code"));
+        assert!(url.contains("&redirect_uri="));
+        assert!(url.contains("&code_challenge_method=S256"));
+        assert_eq!(parse_callback_url("/callback?code=abc&state=xyz"), Some(("abc".into(), "xyz".into())));
+        assert_eq!(parse_callback_error("/callback?error=access_denied&state=xyz"), Some("access_denied".into()));
     }
 
     #[test]

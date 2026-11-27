@@ -32,7 +32,7 @@ impl App {
             self.toast("Sign in to upload music");
         } else if ok.is_empty() {
             if !skipped.is_empty() {
-                self.toast("YouTube Music only takes MP3, M4A, FLAC, OGG and WMA files");
+                self.toast("notMusic only takes MP3, M4A, FLAC, OGG, and WMA files");
             }
         } else {
             self.toast(if ok.len() == 1 { "Uploading 1 song…".to_owned() } else { format!("Uploading {} songs…", ok.len()) });
@@ -57,20 +57,39 @@ impl App {
         });
     }
 
-    pub(super) fn start_sign_in(&self, ctx: &egui::Context) {
+    pub(super) fn start_google_sign_in(&self, ctx: &egui::Context) {
         if self.signing_in.swap(true, Ordering::Relaxed) {
             return;
         }
-        let (backend, busy, ctx) = (self.backend.clone(), self.signing_in.clone(), ctx.clone());
-        crate::login::spawn(crate::login::Site::Google, self.backend.login_profile(), move |outcome| {
+        let (backend, signing_in, ctx) = (self.backend.clone(), self.signing_in.clone(), ctx.clone());
+        let profile = crate::data_dir().join("profile");
+        crate::login::spawn(crate::login::Site::Google, profile, move |outcome| {
             match outcome {
                 crate::login::Outcome::Cookie(c) => backend.request(Req::SetCookie(c)),
                 crate::login::Outcome::Cancelled => {}
-                crate::login::Outcome::Failed(e) => backend.report_error(format!("Sign-in window failed: {e}")),
+                crate::login::Outcome::Failed(e) => backend.report_error(format!("YouTube Music sign-in window failed: {e}")),
             }
-            busy.store(false, Ordering::Relaxed);
+            signing_in.store(false, Ordering::Relaxed);
             ctx.request_repaint();
         });
+    }
+
+    pub(super) fn start_sign_in(&mut self, ctx: &egui::Context) {
+        if self.spotify_signing_in {
+            return;
+        }
+        #[cfg(target_os = "android")]
+        let redirect_uri = crate::spotify::DEFAULT_REDIRECT_URI.to_string();
+        #[cfg(not(target_os = "android"))]
+        let redirect_uri = crate::spotify::auth::DESKTOP_REDIRECT_URI.to_string();
+
+        self.spotify_signing_in = true;
+        self.backend.request(Req::SpotifyStartAuth { redirect_uri });
+        ctx.request_repaint();
+    }
+
+    pub(super) fn cancel_spotify_sign_in(&mut self) {
+        self.spotify_signing_in = false;
     }
 }
 

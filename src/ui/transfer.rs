@@ -68,7 +68,7 @@ fn spotify_thumbs(art: &Option<String>) -> Vec<Thumb> {
 }
 
 /// The Spotify logo: a green rounded square with its three arcs.
-fn badge(ui: &Ui, rect: Rect) {
+pub(super) fn spotify_logo(ui: &Ui, rect: Rect) {
     ui.painter().rect_filled(rect, rect.width() * 0.27, SPOTIFY);
     let s = rect.width() / 24.0;
     let c = rect.center();
@@ -86,6 +86,24 @@ fn badge(ui: &Ui, rect: Rect) {
             .collect();
         ui.painter().add(egui::Shape::line(pts, egui::Stroke::new((2.3 - 0.25 * i as f32) * s, ink)));
     }
+}
+
+/// The YouTube Music logo: a red circle with an inner white ring and play triangle.
+pub(super) fn yt_music_logo(ui: &Ui, rect: Rect) {
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.5;
+    ui.painter().circle_filled(c, r, Color32::from_rgb(255, 0, 51));
+    ui.painter().circle_stroke(c, r * 0.62, egui::Stroke::new((r * 0.11).max(1.2), Color32::WHITE));
+    let tri = vec![
+        pos2(c.x - r * 0.18, c.y - r * 0.28),
+        pos2(c.x + r * 0.30, c.y),
+        pos2(c.x - r * 0.18, c.y + r * 0.28),
+    ];
+    ui.painter().add(egui::Shape::convex_polygon(tri, Color32::WHITE, egui::Stroke::NONE));
+}
+
+fn badge(ui: &Ui, rect: Rect) {
+    spotify_logo(ui, rect);
 }
 
 fn radio(ui: &Ui, center: egui::Pos2, on: f32, accent: Color32) {
@@ -116,19 +134,28 @@ fn tag(ui: &Ui, right: egui::Pos2, text: &str, fill: Color32) -> f32 {
 fn big_button(ui: &mut Ui, label: &str, accent: Color32, enabled: bool, width: f32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 50.0), if enabled { Sense::click() } else { Sense::hover() });
     let resp = named(resp, label);
-    let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+    let resp = if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp.on_hover_cursor(egui::CursorIcon::NotAllowed)
+    };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.15);
-    let fill = if enabled { theme::lerp_color(accent, Color32::WHITE, 0.12 * h) } else { theme::glass(0.10) };
-    ui.painter().rect_filled(rect, 25.0, fill);
-    let fg = if enabled { contrast(accent) } else { theme::text_faint() };
+    let fill = if enabled { theme::lerp_color(accent, Color32::WHITE, 0.14 * h) } else { theme::surface_fill() };
+    let fade = if enabled { 1.0 } else { 0.48 };
+    let off = if enabled && resp.is_pointer_button_down_on() {
+        vec2(0.8, 0.8)
+    } else if enabled {
+        theme::nuvia::SHADOW_BUTTON
+    } else {
+        egui::Vec2::ZERO
+    };
+    theme::nuvia::paint_pill(ui.painter(), rect, theme::with_alpha(fill, fade), theme::with_alpha(theme::nuvia::INK, fade), theme::nuvia::BORDER_BUTTON, off, theme::with_alpha(theme::nuvia::INK, fade));
+    if resp.has_focus() {
+        theme::focus_ring(ui.painter(), rect, 25.0);
+    }
+    let fg = if enabled { theme::contrast_ink(fill) } else { theme::with_alpha(theme::text_dim(), 0.7) };
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, theme::bold(16.0), fg);
-    enabled && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-}
-
-/// Dark or light text, whichever reads on `bg`.
-fn contrast(bg: Color32) -> Color32 {
-    let l = 0.299 * bg.r() as f32 + 0.587 * bg.g() as f32 + 0.114 * bg.b() as f32;
-    if l > 150.0 { Color32::from_gray(20) } else { Color32::WHITE }
+    enabled && resp.clicked()
 }
 
 fn breadcrumb(app: &mut App, ui: &mut Ui) {
@@ -137,6 +164,9 @@ fn breadcrumb(app: &mut App, ui: &mut Ui) {
     let resp = named(resp, "Back to Settings").on_hover_cursor(egui::CursorIcon::PointingHand);
     let c = if resp.hovered() { theme::text() } else { theme::text_dim() };
     ui.painter().galley(rect.min, g, c);
+    if resp.has_focus() {
+        theme::focus_ring(ui.painter(), rect.expand(3.0), 6.0);
+    }
     if resp.clicked() {
         app.actions.push(Action::Go(Page::Settings));
     }
@@ -781,22 +811,23 @@ fn duplicates(job: &Job) -> usize {
 fn stat_row(ui: &mut Ui, stats: &[(String, &str, bool)], accent: Color32) {
     let n = stats.len() as f32;
     let gap = 12.0;
-    let w = (ui.available_width() - gap * (n - 1.0)) / n;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
+    let compact = ui.available_width() < 640.0;
+    let cols = if compact { 2.0_f32.min(n) } else { n };
+    let w = ((ui.available_width() - gap * (cols - 1.0)) / cols).max(120.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(gap, gap);
         for (value, label, ring) in stats {
             let (rect, _) = ui.allocate_exact_size(vec2(w, 66.0), Sense::hover());
-            ui.painter().rect_filled(rect, 12.0, theme::glass(0.06));
-            if *ring {
-                ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
-            }
+            let stroke_col = if *ring { accent } else { theme::nuvia::INK };
+            let stroke_w = if *ring { 2.0 } else { 1.5 };
+            theme::nuvia::paint_card(ui.painter(), rect, 12.0, theme::surface_fill(), stroke_col, stroke_w, vec2(2.0, 2.0), theme::nuvia::INK);
             ui.painter().text(pos2(rect.left() + 16.0, rect.top() + 12.0), Align2::LEFT_TOP, value, theme::bold(22.0), theme::text());
             text_at(ui, pos2(rect.left() + 16.0, rect.top() + 41.0), label, theme::regular(12.5), theme::text_dim(), w - 24.0);
         }
     });
 }
 
-/// Column positions of the song list: number, Spotify, arrow, YouTube Music, status.
+/// Column positions of the song list: number, Spotify, arrow, notMusic, status.
 fn columns(rect: Rect) -> (f32, f32, f32, f32, f32) {
     let status_w = 140.0;
     let num = rect.left() + 8.0;
@@ -810,10 +841,15 @@ fn columns(rect: Rect) -> (f32, f32, f32, f32, f32) {
 
 fn list_header(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-    let (num, sp, _, yt, status) = columns(rect);
     let c = theme::text_faint();
     let f = theme::bold(11.0);
-    for (x, t) in [(num, "#"), (sp, "ON SPOTIFY"), (yt, "ON YOUTUBE MUSIC"), (status, "STATUS")] {
+    if rect.width() < 640.0 {
+        ui.painter().text(pos2(rect.left() + 8.0, rect.center().y), Align2::LEFT_CENTER, "SONG", f.clone(), c);
+        ui.painter().text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, "STATUS", f, c);
+        return;
+    }
+    let (num, sp, _, yt, status) = columns(rect);
+    for (x, t) in [(num, "#"), (sp, "ON SPOTIFY"), (yt, "ON NOTMUSIC"), (status, "STATUS")] {
         ui.painter().text(pos2(x, rect.center().y), Align2::LEFT_CENTER, t, f.clone(), c);
     }
 }
@@ -821,11 +857,36 @@ fn list_header(ui: &mut Ui) {
 fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32, acts: &mut Vec<super::Action>) {
     // Same height as the rows `visible_rows` expects.
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
-    let (num, spx, arrow, ytx, status) = columns(rect);
-    let half = arrow - spx - 12.0;
     if resp.hovered() {
         ui.painter().rect_filled(rect, 8.0, theme::glass(0.04));
     }
+    let (label, dot, fg) = match result {
+        Search::Pending => ("Searching…", theme::glass(0.2), theme::text_dim()),
+        Search::Found(_) => ("Matched", theme::text(), theme::text()),
+        Search::Unsure(_) => ("Needs a look", accent, accent),
+        Search::Missing => ("Not found", theme::text_faint(), theme::text_dim()),
+        Search::Skipped => ("Skipped", theme::text_faint(), theme::text_dim()),
+    };
+    if rect.width() < 640.0 {
+        let img = Rect::from_min_size(pos2(rect.left() + 6.0, rect.center().y - 19.0), vec2(38.0, 38.0));
+        match result.track() {
+            Some(t) => paint_cover(ui, img, &t.thumbs, theme::thumb_radius(), 1.0),
+            None => paint_cover(ui, img, &spotify_thumbs(&sp.art), theme::thumb_radius(), 1.0),
+        }
+        let status_w = 96.0;
+        let tx = img.right() + 10.0;
+        let tw = (rect.right() - status_w - tx - 8.0).max(80.0);
+        text_at(ui, pos2(tx, rect.top() + 9.0), &format!("{} · {}", fmt_n(i + 1), sp.name), theme::semibold(13.5), theme::text(), tw);
+        let sub = match result.track() {
+            Some(t) => format!("{} -> {}", sp.artist_line(), t.title),
+            None => sp.artist_line(),
+        };
+        text_at(ui, pos2(tx, rect.top() + 29.0), &sub, theme::regular(12.0), theme::text_dim(), (rect.right() - tx - 8.0).max(80.0));
+        ui.painter().text(pos2(rect.right() - 8.0, rect.top() + 17.0), Align2::RIGHT_CENTER, label, theme::semibold(11.5), fg);
+        return;
+    }
+    let (num, spx, arrow, ytx, status) = columns(rect);
+    let half = arrow - spx - 12.0;
     ui.painter().text(pos2(num, rect.center().y), Align2::LEFT_CENTER, fmt_n(i + 1), theme::regular(12.5), theme::text_faint());
     let img = Rect::from_min_size(pos2(spx, rect.center().y - 19.0), vec2(38.0, 38.0));
     paint_cover(ui, img, &spotify_thumbs(&sp.art), theme::thumb_radius(), 1.0);
@@ -835,13 +896,6 @@ fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32,
     text_at(ui, pos2(img.right() + 10.0, rect.top() + 29.0), &artist, theme::regular(12.0), theme::text_dim(), tw);
     icon_at(ui, pos2(arrow + 10.0, rect.center().y), icon::CHEVRON_RIGHT, 16.0, theme::text_faint());
     let yw = status - ytx - 16.0;
-    let (label, dot, fg) = match result {
-        Search::Pending => ("Searching…", theme::glass(0.2), theme::text_dim()),
-        Search::Found(_) => ("Matched", theme::text(), theme::text()),
-        Search::Unsure(_) => ("Needs a look", accent, accent),
-        Search::Missing => ("Not found", theme::text_faint(), theme::text_dim()),
-        Search::Skipped => ("Skipped", theme::text_faint(), theme::text_dim()),
-    };
     match result.track() {
         Some(t) => {
             let img = Rect::from_min_size(pos2(ytx, rect.center().y - 19.0), vec2(38.0, 38.0));
@@ -1405,16 +1459,40 @@ pub fn settings_section(app: &mut App, ui: &mut Ui) {
     let mut open = false;
     settings_card(ui, |ui| {
         let w = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(vec2(w, 78.0), Sense::hover());
-        let b = Rect::from_min_size(pos2(rect.left(), rect.center().y - 22.0), vec2(44.0, 44.0));
-        badge(ui, b);
-        let x = b.right() + 16.0;
-        let tw = rect.right() - x - 120.0;
-        ui.painter().text(pos2(x, rect.center().y - 10.0), Align2::LEFT_CENTER, "Transfer from Spotify", theme::semibold(14.5), theme::text());
-        let g = widgets::galley_wrapped(ui, "Copy your Liked Songs or any playlist into YouTube Music. It runs in the background, so you can keep listening.", theme::regular(12.5), theme::text_dim(), tw, 2);
-        ui.painter().galley(pos2(x, rect.center().y + 2.0), g, theme::text_dim());
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        open = pill(&mut child, "Open", None, true).clicked();
+        let stacked = w < 560.0 || super::shell::is_mobile(ui.ctx());
+        let desc = "Copy your Liked Songs or any playlist into YouTube Music. It runs in the background, so you can keep listening.";
+        if stacked {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let (b, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+                badge(ui, b);
+                ui.add_space(8.0);
+                let tw = (ui.available_width() - 8.0).max(80.0);
+                ui.vertical(|ui| {
+                    ui.label(widgets::galley(ui, "Transfer from Spotify", theme::semibold(14.5), theme::text(), tw));
+                    ui.add_space(2.0);
+                    ui.label(widgets::galley_wrapped(ui, desc, theme::regular(12.5), theme::text_dim(), tw, 4));
+                });
+            });
+            ui.add_space(8.0);
+            open = pill(ui, "Open", None, true).clicked();
+            ui.add_space(8.0);
+        } else {
+            let tw = (w - 60.0 - 120.0).max(160.0);
+            let title_g = widgets::galley(ui, "Transfer from Spotify", theme::semibold(14.5), theme::text(), tw);
+            let desc_g = widgets::galley_wrapped(ui, desc, theme::regular(12.5), theme::text_dim(), tw, 3);
+            let text_h = title_g.size().y + 3.0 + desc_g.size().y;
+            let h = (text_h + 26.0).max(78.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+            let b = Rect::from_min_size(pos2(rect.left(), rect.center().y - 22.0), vec2(44.0, 44.0));
+            badge(ui, b);
+            let x = b.right() + 16.0;
+            let top = rect.center().y - text_h / 2.0;
+            ui.painter().galley(pos2(x, top), title_g.clone(), theme::text());
+            ui.painter().galley(pos2(x, top + title_g.size().y + 3.0), desc_g, theme::text_dim());
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            open = pill(&mut child, "Open", None, true).clicked();
+        }
         super::pages::divider(ui);
         spotify_account_row(app, ui, &account, false);
     });

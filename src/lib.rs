@@ -6,6 +6,7 @@ pub mod proxy;
 pub mod renderer;
 pub mod art;
 pub mod audio;
+pub mod audio_cache;
 pub mod backend;
 pub mod bidi;
 pub mod deeplink;
@@ -41,6 +42,8 @@ pub mod webmusic;
 pub mod ytdlp;
 pub mod ytm;
 pub mod vault;
+#[cfg(windows)]
+pub mod wasapi_exclusive;
 pub mod ytmapi;
 
 pub const DEFAULT_SIZE: [f32; 2] = [1100.0, 740.0];

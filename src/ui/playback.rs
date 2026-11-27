@@ -239,6 +239,9 @@ impl App {
         self.playing_as = None;
         self.queue_source = None;
         self.listened_at = q.watched_at;
+        self.play_started_at = None;
+        self.prefetched_for = None;
+        self.warmed_for = None;
         self.audio.send(AudioCmd::Stop);
         self.audio.status.duration_ms.store(track.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
         self.audio.status.position_ms.store(0, Ordering::Relaxed);
@@ -313,6 +316,9 @@ impl App {
         self.audio.send(if self.handoff && at.is_zero() { AudioCmd::Handoff } else { AudioCmd::Stop });
         self.buffering = true;
         self.seek_drag = None;
+        self.play_started_at = Some(std::time::Instant::now());
+        self.prefetched_for = None;
+        self.warmed_for = None;
         // A carried song version goes with its music video, which plays if the song won't.
         let song_of = if carried.is_none() && at.is_zero() { self.song_of(&track) } else { None };
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
@@ -419,10 +425,71 @@ impl App {
         }
     }
 
-    /// Fetch whatever plays after the current track so skipping is instant.
-    pub(super) fn prefetch_next(&self) {
-        if let Some(t) = self.queue.upcoming() {
-            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t), track: Some(t.clone()) });
+    /// Re-evaluate upcoming prefetch & lookahead URL warm-up (called when queue changes).
+    pub(super) fn prefetch_next(&mut self) {
+        self.prefetched_for = None;
+        self.warmed_for = None;
+        self.drive_prefetch();
+    }
+
+    /// Drive time-gated read-ahead prefetching and `i + 2` lookahead URL warm-up:
+    /// - Wait 8 s after playback starts so the active stream finishes buffering first.
+    /// - When Hi-Res addons are active, hold next-track lookup until the final 25 s
+    ///   (`DirectSourceGate`) so fast skips don't waste addon lookups or bandwidth.
+    /// - Skipped entirely when remote Spotify Connect playback is active.
+    pub(super) fn drive_prefetch(&mut self) {
+        const PREFETCH_DELAY: Duration = Duration::from_secs(8);
+        const DIRECT_WINDOW: Duration = Duration::from_secs(25);
+        const UNKNOWN_DUR_WAIT: Duration = Duration::from_secs(15);
+
+        if self.jam.guest()
+            || self.buffering
+            || !self.playing()
+            || self.seek_drag.is_some()
+            || self.queue.index.is_none()
+            || self.backend.is_spotify_remote()
+        {
+            return;
+        }
+        let elapsed = self.play_started_at.map_or(Duration::ZERO, |t| t.elapsed());
+        let dur = self.audio.status.duration().or_else(|| {
+            self.playing_track().and_then(|t| t.duration.map(|d| Duration::from_secs(d as u64)))
+        });
+        let pos = self.audio.status.position();
+        let mix_secs = if self.bit_perfect {
+            0.0
+        } else if self.automix {
+            self.audio.status.mix_secs(dur)
+        } else if self.crossfade {
+            self.crossfade_secs as f32
+        } else {
+            0.0
+        };
+        let remaining = dur.map(|d| d.saturating_sub(Duration::from_secs_f32(mix_secs)).saturating_sub(pos));
+        let delay_ok = elapsed >= PREFETCH_DELAY || remaining.is_some_and(|r| r <= DIRECT_WINDOW);
+        if !delay_ok {
+            return;
+        }
+
+        if let Some(t) = self.queue.lookahead(1).cloned() {
+            let direct_gate_open = if self.hires_sources.is_empty() {
+                true
+            } else {
+                remaining.map_or_else(|| elapsed >= UNKNOWN_DUR_WAIT, |r| r <= DIRECT_WINDOW)
+            };
+            if direct_gate_open && self.prefetched_for.as_ref() != Some(&(self.generation, t.id.clone())) {
+                self.prefetched_for = Some((self.generation, t.id.clone()));
+                self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(&t), track: Some(t) });
+            }
+        }
+
+        if elapsed >= PREFETCH_DELAY
+            && let Some(t2) = self.queue.lookahead(2).cloned()
+            && self.queue.lookahead(1).is_none_or(|t1| t1.id != t2.id)
+            && self.warmed_for.as_ref() != Some(&(self.generation, t2.id.clone()))
+        {
+            self.warmed_for = Some((self.generation, t2.id.clone()));
+            self.backend.request(Req::WarmUrl { video_id: t2.id.clone(), song_of: self.song_of(&t2) });
         }
     }
 

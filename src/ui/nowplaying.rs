@@ -13,7 +13,7 @@ use crate::theme::{self, icon};
 
 pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     use crate::preset::BgMode;
-    let t = theme::anim_bool(ctx, "np-open", app.np_open && app.current().is_some(), 0.42);
+    let t = theme::anim_bool(ctx, "np-open", app.np_open && (app.current().is_some() || app.shown().is_some()), 0.42);
     if t <= 0.001 {
         return;
     }
@@ -91,7 +91,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // An Automix handoff keeps the outgoing song here until the next one is the louder
     // of the two (see `MixFrom`): its track, seek line and lyrics lag the queue's switch.
     let hold = app.mix_hold().map(|h| (h.total, h.mix, app.mix_hold_pos(h)));
-    let Some(track) = app.current().cloned() else { return };
+    let Some(track) = app.current().cloned().or_else(|| app.shown().cloned()) else { return };
     let track = match &hold {
         Some(_) => app.shown().cloned().unwrap_or(track),
         None => track,
@@ -108,25 +108,42 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let lift = if app.fullscreen || super::shell::is_mobile(ui.ctx()) { 0.0 } else { 20.0 - f32::from(super::titlebar::top_margin(20, 44.0)) };
     let header = Rect::from_min_size(area.min - vec2(0.0, lift), vec2(area.width(), 44.0));
     let left_controls = Rect::from_min_size(header.min + vec2(0.0, 5.0), vec2(72.0, 34.0));
-    ui.painter().rect_filled(left_controls, 17.0, theme::glass(0.12));
-    ui.painter().rect_stroke(left_controls, 17.0, egui::Stroke::new(0.8, theme::glass(0.2)), egui::StrokeKind::Inside);
+    theme::nuvia::paint_pill(ui.painter(), left_controls, theme::nuvia::SURFACE, theme::nuvia::INK, 1.6, vec2(2.0, 2.0), theme::nuvia::INK);
     let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(header).layout(egui::Layout::left_to_right(egui::Align::Center)));
     // Match the Mac player chrome: close and Picture in Picture share one glass capsule.
     let (group_rect, _) = hui.allocate_exact_size(vec2(72.0, 34.0), Sense::hover());
-    let close_rect = Rect::from_center_size(pos2(group_rect.left() + 21.0, group_rect.center().y), vec2(30.0, 30.0));
-    let close = widgets::named(hui.interact(close_rect, hui.scope_id().with("np-close"), Sense::click()), "Close now playing").on_hover_cursor(egui::CursorIcon::PointingHand);
+    let close_rect = Rect::from_center_size(pos2(group_rect.left() + 20.0, group_rect.center().y), vec2(26.0, 26.0));
+    let close = widgets::named(hui.interact(close_rect, hui.scope_id().with("np-close"), Sense::click()), "Close now playing")
+        .on_hover_text("Close now playing")
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     let close_hover = theme::anim_bool(ui.ctx(), close.id.with("h"), close.hovered(), 0.15);
-    icon_at(&hui, close_rect.center(), icon::X, 16.0, theme::lerp_color(theme::text_dim(), theme::text(), close_hover));
+    let cp = close.is_pointer_button_down_on();
+    let cp_off = if cp { vec2(0.8, 0.8) } else { Vec2::ZERO };
+    let c_fill = if close_hover > 0.05 { theme::nuvia::DREAM_LILAC } else { theme::nuvia::SURFACE };
+    theme::nuvia::paint_circle(hui.painter(), close_rect.center() + cp_off, 12.0, c_fill, theme::nuvia::INK, 1.2, if cp { vec2(0.5, 0.5) } else { vec2(1.0, 1.0) }, theme::nuvia::INK);
+    if close.has_focus() {
+        theme::focus_ring(hui.painter(), close_rect, 13.0);
+    }
+    icon_at(&hui, close_rect.center() + cp_off, icon::X, 13.0, theme::nuvia::INK);
     if close.clicked() {
         app.np_open = false;
         if app.fullscreen {
             app.set_fullscreen(ui.ctx(), false);
         }
     }
-    let pip_rect = Rect::from_center_size(pos2(group_rect.left() + 52.0, group_rect.center().y), vec2(28.0, 28.0));
-    let pip = widgets::named(hui.interact(pip_rect, hui.scope_id().with("np-mini"), Sense::click()), "Mini player").on_hover_cursor(egui::CursorIcon::PointingHand);
+    let pip_rect = Rect::from_center_size(pos2(group_rect.left() + 52.0, group_rect.center().y), vec2(26.0, 26.0));
+    let pip = widgets::named(hui.interact(pip_rect, hui.scope_id().with("np-mini"), Sense::click()), "Mini player")
+        .on_hover_text("Mini player")
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     let pip_hover = theme::anim_bool(ui.ctx(), pip.id.with("h"), pip.hovered(), 0.15);
-    glyphs::draw(&hui, pip_rect.center(), 17.0, super::glyphs::PIP, theme::lerp_color(theme::text_dim(), theme::text(), pip_hover));
+    let pp = pip.is_pointer_button_down_on();
+    let pp_off = if pp { vec2(0.8, 0.8) } else { Vec2::ZERO };
+    let p_fill = if pip_hover > 0.05 { theme::nuvia::DREAM_LILAC } else { theme::nuvia::SURFACE };
+    theme::nuvia::paint_circle(hui.painter(), pip_rect.center() + pp_off, 12.0, p_fill, theme::nuvia::INK, 1.2, if pp { vec2(0.5, 0.5) } else { vec2(1.0, 1.0) }, theme::nuvia::INK);
+    if pip.has_focus() {
+        theme::focus_ring(hui.painter(), pip_rect, 13.0);
+    }
+    glyphs::draw(&hui, pip_rect.center() + pp_off, 15.0, super::glyphs::PIP, theme::nuvia::INK);
     if pip.clicked() {
         app.actions.push(Action::Mini(true));
     }
@@ -237,11 +254,13 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
             }
             let rise = if panel_tab == tab { 18.0 * (1.0 - vis) } else { 0.0 };
             let r = rect.translate(vec2(0.0, rise));
-            let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
-            rui.set_clip_rect(content.intersect(ui.clip_rect()));
+            // Reserve bottom strip above the floating Translate/Lyrics/Queue toolbar so content scrolls clear of it.
+            let panel_r = Rect::from_min_max(r.min, pos2(r.right(), (r.bottom() - 56.0).max(r.top() + 40.0)));
+            let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(panel_r));
+            rui.set_clip_rect(panel_r.intersect(content).intersect(ui.clip_rect()));
             rui.multiply_opacity(panel_vis * vis);
             match tab {
-                NpTab::Lyrics => lyrics_panel(app, &mut rui, r, now, centered),
+                NpTab::Lyrics => lyrics_panel(app, &mut rui, panel_r, now, centered),
                 _ => super::shell::queue_list(app, &mut rui, "np"),
             }
         }
@@ -252,25 +271,38 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let mut tui = ui.new_child(egui::UiBuilder::new().max_rect(toolbar).layout(egui::Layout::left_to_right(egui::Align::Center)));
     tui.spacing_mut().item_spacing.x = 0.0;
     let (translate_rect, translate_resp) = tui.allocate_exact_size(vec2(42.0, 42.0), Sense::click());
-    let translate_resp = widgets::named(translate_resp, "Translate and lyric options").on_hover_cursor(egui::CursorIcon::PointingHand);
+    let translate_resp = widgets::named(translate_resp, "Translate and lyric options")
+        .on_hover_text("Translate and lyric options")
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     let translate_open = egui::Popup::is_id_open(tui.ctx(), egui::Popup::default_response_id(&translate_resp));
     let th = theme::anim_bool(tui.ctx(), translate_resp.id.with("h"), translate_resp.hovered() || translate_open, 0.12);
-    tui.painter().circle_filled(translate_rect.center(), 20.5, theme::lerp_color(Color32::WHITE, Color32::WHITE, th));
-    glyphs::draw(&tui, translate_rect.center(), 23.0, super::glyphs::TRANSLATE, theme::menu_fill());
+    let dark = theme::is_dark();
+    let bg = if dark { theme::nuvia::SURFACE_DARK } else { theme::nuvia::SURFACE };
+    let hover_bg = if dark { Color32::from_rgb(52, 48, 68) } else { Color32::from_rgb(235, 230, 255) };
+    let fill = if th > 0.05 { theme::lerp_color(bg, hover_bg, th) } else { bg };
+    theme::nuvia::paint_circle(tui.painter(), translate_rect.center(), 19.0, fill, theme::nuvia::INK, 1.6, vec2(1.8, 1.8), theme::nuvia::INK);
+    if translate_resp.has_focus() {
+        theme::focus_ring(tui.painter(), translate_rect, 21.0);
+    }
+    glyphs::draw(&tui, translate_rect.center(), 20.0, super::glyphs::TRANSLATE, theme::text());
     tui.add_space(6.0);
     let (panel_rect, _) = tui.allocate_exact_size(vec2(86.0, 42.0), Sense::hover());
-    tui.painter().rect_filled(panel_rect, 21.0, theme::glass(0.12));
-    tui.painter().rect_stroke(panel_rect, 21.0, egui::Stroke::new(0.8, theme::glass(0.18)), egui::StrokeKind::Inside);
+    theme::nuvia::paint_pill(tui.painter(), panel_rect, theme::nuvia::SURFACE, theme::nuvia::INK, 1.8, vec2(2.5, 2.5), theme::nuvia::INK);
     let active = if app.np_tab == NpTab::Lyrics { Some(0) } else if app.np_tab == NpTab::UpNext { Some(1) } else { None };
     if let Some(index) = active {
         let selected = Rect::from_min_size(pos2(panel_rect.left() + 3.0 + 40.0 * index as f32, panel_rect.top() + 3.0), vec2(40.0, 36.0));
-        tui.painter().rect_filled(selected, 18.0, Color32::from_white_alpha(224));
+        theme::nuvia::paint_pill(tui.painter(), selected, theme::nuvia::DREAM_LILAC, theme::nuvia::INK, 1.4, vec2(1.2, 1.2), theme::nuvia::INK);
     }
     for (index, (tab, glyph, label)) in [(NpTab::Lyrics, glyphs::LYRICS, "Lyrics"), (NpTab::UpNext, glyphs::QUEUE, "Queue")].into_iter().enumerate() {
         let rect = Rect::from_min_size(pos2(panel_rect.left() + 3.0 + 40.0 * index as f32, panel_rect.top() + 3.0), vec2(40.0, 36.0));
-        let resp = widgets::named(tui.interact(rect, tui.scope_id().with(("np-panel-control", label)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = widgets::named(tui.interact(rect, tui.scope_id().with(("np-panel-control", label)), Sense::click()), label)
+            .on_hover_text(label)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         let selected = active == Some(index);
-        glyphs::draw(&tui, rect.center(), 20.0, glyph, if selected { theme::menu_fill() } else { theme::text() });
+        glyphs::draw(&tui, rect.center(), 20.0, glyph, theme::nuvia::INK);
+        if resp.has_focus() {
+            theme::focus_ring(tui.painter(), rect, 18.0);
+        }
         if resp.clicked() {
             app.np_tab = if selected { NpTab::Art } else { tab };
         }
@@ -318,7 +350,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     }
     let tint = Color32::from_gray((cs.brightness.clamp(0.1, 1.0) * 255.0) as u8);
     if round {
-        if cs.shape == Shape::Record && app.playing() {
+        if cs.shape == Shape::Record && app.playing() && !theme::reduced_motion() {
             let dt = ui.input(|i| i.stable_dt).min(0.1) as f64;
             app.record_angle = (app.record_angle + dt * std::f64::consts::TAU / cs.spin_secs.max(4.0) as f64) % std::f64::consts::TAU;
         }
@@ -335,6 +367,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         }
     } else {
         widgets::paint_cover_xfade_px(ui, egui::Id::unique("np-art"), art, &track.thumbs, radius, 1.0, px);
+        ui.painter().rect_stroke(art, radius, egui::Stroke::new(2.4, theme::nuvia::INK), egui::StrokeKind::Inside);
         // Apple's motion sleeve, over the still until its first frame arrives.
         if let Some(album) = track.album.as_ref().map(|a| a.name.clone()).filter(|a| !a.is_empty()) {
             let artist = track.artists.first().map(|a| a.name.clone()).unwrap_or_else(|| track.artist_line());
@@ -390,22 +423,34 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     // The star: a 30 px disc that washes under the pointer and fills in the accent
     // once liked. The ⋯ menu sits at the line's end, as on music.youtube.com.
     let liked = app.liked.contains(&heard.id);
-    let star = Rect::from_center_size(pos2(art.right() - 55.0, info_y + 14.0), Vec2::splat(30.0));
+    let star = Rect::from_center_size(pos2(art.right() - 55.0, info_y + 14.0), Vec2::splat(32.0));
     let sr = ui.interact(star, ui.scope_id().with(("np-like", &heard.id)), Sense::click());
-    let sr = named(sr, if liked { "Remove from favourites" } else { "Add to favourites" }).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let sr = named(sr, if liked { "Remove from favourites" } else { "Add to favourites" })
+        .on_hover_text(if liked { "Remove from favourites" } else { "Add to favourites" })
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     let sh = theme::anim_bool(ui.ctx(), sr.id.with("h"), sr.hovered(), 0.1);
-    let pop = theme::anim_bool(ui.ctx(), ("liked", &heard.id), liked, 0.3);
-    // The same translucent disc as the ⋯ beside it, a little brighter once liked.
-    let disc = (0.09 + 0.07 * sh + 0.05 * pop).min(0.30);
-    if disc > 0.0 {
-        ui.painter().circle_filled(star.center(), 15.0, theme::glass(disc));
+    let pressed = sr.is_pointer_button_down_on();
+    let p_off = if pressed { vec2(0.8, 0.8) } else { Vec2::ZERO };
+    let s_off = if pressed { vec2(0.6, 0.6) } else { vec2(1.5, 1.5) };
+
+    let dark = theme::is_dark();
+    let bg = if dark { theme::nuvia::SURFACE_DARK } else { theme::nuvia::SURFACE };
+    let hover_bg = if dark { Color32::from_rgb(52, 48, 68) } else { Color32::from_rgb(235, 230, 255) };
+    let fill = if liked {
+        theme::nuvia::COTTON_CANDY
+    } else if sh > 0.05 {
+        theme::lerp_color(bg, hover_bg, sh)
+    } else {
+        bg
+    };
+    let badge_rect = Rect::from_center_size(star.center() + p_off, Vec2::splat(28.0));
+    theme::nuvia::paint_card(ui.painter(), badge_rect, 7.0, fill, theme::nuvia::INK, 1.4, s_off, theme::nuvia::INK);
+    if sr.has_focus() {
+        theme::focus_ring(ui.painter(), badge_rect, 7.0);
     }
-    let dim = 0.85 + 0.15 * sh;
-    let tint = theme::lerp_color(theme::with_alpha(Color32::WHITE, dim), app.accent_color(), pop);
-    super::glyphs::draw(ui, star.center(), 19.0, super::glyphs::STAR, tint);
-    if pop > 0.0 {
-        super::glyphs::draw(ui, star.center(), 19.0, super::glyphs::STAR_FILLED, theme::with_alpha(app.accent_color(), pop));
-    }
+
+    let star_glyph = if liked { super::glyphs::STAR_FILLED } else { super::glyphs::STAR };
+    super::glyphs::draw(ui, star.center() + p_off, 17.0, star_glyph, if liked { theme::nuvia::INK } else { theme::text() });
     if sr.clicked() {
         app.actions.push(Action::Like(heard.clone(), !liked));
     }
@@ -439,11 +484,17 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         None => status.position_smooth().as_secs_f32(),
     };
     let pos = app.seek_drag.unwrap_or(smooth).min(total.max(0.0));
-    let hit = Rect::from_min_size(pos2(x0, info_y + 55.0), vec2(w, 16.0));
+    let hit = Rect::from_center_size(pos2(x0 + w * 0.5, info_y + 63.0), vec2(w, 24.0));
     // Held for the handoff's first half: its last stretch is where the pointer is,
     // and seeking the queue's song from here would cut the mix.
     let sresp = ui.interact(hit, ui.scope_id().with("np-seek"), if held { Sense::hover() } else { Sense::click_and_drag() });
-    let sresp = if total > 0.0 && !held { sresp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { sresp };
+    let sresp = if total > 0.0 && !held {
+        sresp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else if held {
+        sresp.on_hover_cursor(egui::CursorIcon::NotAllowed)
+    } else {
+        sresp
+    };
     sresp.widget_info(|| egui::WidgetInfo::slider(total > 0.0 && !held, pos as f64, "Seek"));
     let focus = theme::anim_bool(ui.ctx(), "np-seek-h", total > 0.0 && !held && (sresp.hovered() || sresp.dragged()), 0.18);
     let thick = 4.0 + 4.0 * focus;
@@ -463,24 +514,27 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let fill = theme::lerp_color(Color32::from_white_alpha(163), Color32::from_white_alpha(240), focus);
         ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * frac, thick)), thick / 2.0, fill);
     }
+    if sresp.has_focus() {
+        theme::focus_ring(ui.painter(), bar.expand(3.0), 6.0);
+    }
     let at = |p: egui::Pos2| (((p.x - x0) / w.max(1.0)).clamp(0.0, 1.0) * total).max(0.0);
-    let tc = theme::with_alpha(Color32::WHITE, 0.62);
+    let tc = Color32::from_white_alpha(205);
     let g = widgets::galley(ui, &super::fmt_time(pos as u32), theme::semibold(11.0), tc, 80.0);
-    ui.painter().galley(pos2(x0, hit.bottom() + 2.0), g, tc);
+    ui.painter().galley(pos2(x0, hit.bottom() - 2.0), g, tc);
     let left = super::fmt_time((total - pos).max(0.0) as u32);
     let g = widgets::galley(ui, &format!("-{left}"), theme::semibold(11.0), tc, 80.0);
-    ui.painter().galley(pos2(x0 + w - g.size().x, hit.bottom() + 2.0), g, tc);
+    ui.painter().galley(pos2(x0 + w - g.size().x, hit.bottom() - 2.0), g, tc);
     // The quality mark sits between the two times, as the reference draws it.
     let badge_w = audio_badge_width(ui, app, false);
     if badge_w > 0.0 {
-        audio_badge(app, ui, pos2(x0 + (w - badge_w) / 2.0, hit.bottom() + 1.0), false);
+        audio_badge(app, ui, pos2(x0 + (w - badge_w) / 2.0, hit.bottom() - 3.0), false);
     }
     // While the two songs blend, its name sits between the two times.
     let mixed = theme::anim_bool(ui.ctx(), "np-automix-on", app.mixing(), 0.3);
     if mixed > 0.01 && badge_w == 0.0 {
         let accent = theme::with_alpha(app.accent_color(), mixed);
         let g = widgets::galley(ui, "Mixing", theme::semibold(10.5), accent, 80.0);
-        ui.painter().galley(pos2(x0 + (w - g.size().x) / 2.0, hit.bottom() + 3.0), g, accent);
+        ui.painter().galley(pos2(x0 + (w - g.size().x) / 2.0, hit.bottom() - 1.0), g, accent);
     }
     if total > 0.0
         && let Some(p) = sresp.interact_pointer_pos()
@@ -499,7 +553,6 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let ty = info_y + 99.0 + 26.0;
     let row_w = w.min(315.0);
     let sizes = [36.0f32, 48.0, 56.0, 48.0, 36.0];
-    let icons = [30.0f32, 40.0, 48.0, 40.0, 30.0];
     let gap = ((row_w - sizes.iter().sum::<f32>()) / 4.0).max(4.0);
     let mut xs = [0.0f32; 5];
     let mut cx = art.center().x - row_w / 2.0;
@@ -507,58 +560,95 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         xs[i] = cx + s / 2.0;
         cx += s + gap;
     }
-    // The marks are primary white, an off shuffle or repeat tertiary; a pressed button
-    // shrinks to 90%, as the reference's does.
-    let ink = |h: f32, base: f32, on: f32| theme::with_alpha(theme::lerp_color(theme::with_alpha(Color32::WHITE, base), Color32::WHITE, h), on);
-    let enabled = app.current().is_some();
-    let dim = if enabled { 1.0 } else { 0.4 };
-    let btn = |ui: &mut Ui, i: usize, key: &str, name: &str, live: bool| -> (egui::Response, f32, f32) {
+    let enabled = app.current().is_some() || app.shown().is_some();
+    let btn = |ui: &mut Ui, i: usize, key: &str, name: &str, live: bool, active: bool, fill_col: Option<Color32>| -> (egui::Response, f32, f32) {
         let r = Rect::from_center_size(pos2(xs[i], ty), Vec2::splat(sizes[i]));
         let resp = ui.interact(r, ui.scope_id().with(("np-t", key)), if live { Sense::click() } else { Sense::hover() });
-        let resp = named(resp, name);
-        let resp = if live { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+        let resp = named(resp, name).on_hover_text(name);
+        let resp = if live {
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            resp.on_hover_cursor(egui::CursorIcon::NotAllowed)
+        };
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), live && resp.hovered(), 0.1);
         let p = theme::anim_bool(ui.ctx(), resp.id.with("p"), live && resp.is_pointer_button_down_on(), 0.1);
-        if h > 0.0 {
-            ui.painter().circle_filled(pos2(xs[i], ty), sizes[i] / 2.0 * (1.0 - 0.1 * p), Color32::from_white_alpha((0.1 * h * 255.0) as u8));
+
+        let p_off = if p > 0.05 { vec2(1.0, 1.0) } else { Vec2::ZERO };
+        let s_off = if p > 0.05 { vec2(0.8, 0.8) } else { vec2(2.0, 2.0) };
+        let card_r = Rect::from_center_size(r.center() + p_off, Vec2::splat(sizes[i] * (1.0 - 0.05 * p)));
+        let dark = theme::is_dark();
+        let bg = if dark { theme::nuvia::SURFACE_DARK } else { theme::nuvia::SURFACE };
+        let hover_bg = if dark { Color32::from_rgb(52, 48, 68) } else { Color32::from_rgb(235, 230, 255) };
+        let fill = if let Some(fc) = fill_col {
+            fc
+        } else if active {
+            theme::nuvia::DREAM_LILAC
+        } else if h > 0.05 {
+            theme::lerp_color(bg, hover_bg, h)
+        } else {
+            bg
+        };
+        let fade = if live { 1.0 } else { 0.42 };
+        theme::nuvia::paint_card(ui.painter(), card_r, 9.0, theme::with_alpha(fill, fade), theme::with_alpha(theme::nuvia::INK, fade), 1.5, s_off, theme::with_alpha(theme::nuvia::INK, fade));
+        if resp.has_focus() {
+            theme::focus_ring(ui.painter(), card_r, 9.0);
         }
+
         (resp, h, p)
     };
-    let (r, h, p) = btn(ui, 0, "shuffle", "Shuffle up next", true);
-    super::glyphs::draw(ui, r.rect.center(), icons[0] * (1.0 - 0.1 * p), super::glyphs::SHUFFLE, ink(h, 0.55, 1.0));
+    let (r, _h, p) = btn(ui, 0, "shuffle", "Shuffle up next", true, false, None);
+    let p_off = if p > 0.05 { vec2(1.0, 1.0) } else { Vec2::ZERO };
+    super::glyphs::draw(ui, r.rect.center() + p_off, 20.0, super::glyphs::SHUFFLE, theme::text());
     if r.clicked() {
         app.shuffle_upcoming();
     }
-    let (r, h, p) = btn(ui, 1, "prev", "Previous", enabled);
-    super::glyphs::draw(ui, r.rect.center(), icons[1] * (1.0 - 0.1 * p), super::glyphs::PREVIOUS, ink(h, 1.0, dim));
+    let (r, _h, p) = btn(ui, 1, "prev", "Previous", enabled, false, None);
+    let p_off = if p > 0.05 { vec2(1.0, 1.0) } else { Vec2::ZERO };
+    super::glyphs::draw(ui, r.rect.center() + p_off, 24.0, super::glyphs::PREVIOUS, theme::with_alpha(theme::text(), if enabled { 1.0 } else { 0.42 }));
     if r.clicked() && enabled {
         app.prev();
     }
-    let (r, h, p) = btn(ui, 2, "play", if app.playing() || app.buffering { "Pause" } else { "Play" }, enabled);
+    let play_tip = if app.playing() || app.buffering { "Pause" } else { "Play" };
+    let r = ui.interact(Rect::from_center_size(pos2(xs[2], ty), Vec2::splat(sizes[2])), ui.scope_id().with(("np-t", "play")), if enabled { Sense::click() } else { Sense::hover() });
+    let r = named(r, play_tip).on_hover_text(play_tip);
+    let r = if enabled {
+        r.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        r.on_hover_cursor(egui::CursorIcon::NotAllowed)
+    };
+    let p = theme::anim_bool(ui.ctx(), r.id.with("p"), enabled && r.is_pointer_button_down_on(), 0.1);
     let c = r.rect.center();
-    let size = icons[2] * (1.0 - 0.1 * p);
-    let mark = ink(h, 1.0, dim);
+    let size = 30.0 * (1.0 - 0.05 * p);
+    let press_off = if p > 0.05 { vec2(1.5, 1.5) } else { Vec2::ZERO };
+    let shadow_off = if p > 0.05 { vec2(1.2, 1.2) } else { vec2(3.0, 3.0) };
+    let play_fade = if enabled { 1.0 } else { 0.45 };
+    theme::nuvia::paint_circle(ui.painter(), c + press_off, 27.0, theme::with_alpha(theme::nuvia::LIME_BLOOM, play_fade), theme::with_alpha(theme::nuvia::INK, play_fade), 2.0, shadow_off, theme::with_alpha(theme::nuvia::INK, play_fade));
+    if r.has_focus() {
+        theme::focus_ring(ui.painter(), Rect::from_center_size(c + press_off, Vec2::splat(54.0)), 27.0);
+    }
+    let mark = theme::with_alpha(theme::nuvia::INK, play_fade);
     let morph = theme::anim_bool(ui.ctx(), "np-play-morph", app.playing() || app.buffering, 0.18);
     if app.buffering {
         let a = now as f32 * 6.0;
-        let pts: Vec<egui::Pos2> = (0..16).map(|i| c + vec2((a + i as f32 * 0.24).cos(), (a + i as f32 * 0.24).sin()) * 11.0).collect();
+        let pts: Vec<egui::Pos2> = (0..16).map(|i| c + press_off + vec2((a + i as f32 * 0.24).cos(), (a + i as f32 * 0.24).sin()) * 11.0).collect();
         ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(pts, egui::epaint::PathStroke::new(2.4, mark))));
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     } else {
         // The two marks cross-fade: the reference keeps its pause up through a buffer,
         // and a hard cut between them flickers.
         if morph < 1.0 {
-            super::glyphs::draw(ui, c, size, super::glyphs::PLAY, theme::with_alpha(mark, 1.0 - morph));
+            super::glyphs::draw(ui, c + press_off, size, super::glyphs::PLAY, theme::with_alpha(mark, 1.0 - morph));
         }
         if morph > 0.0 {
-            super::glyphs::draw(ui, c, size, super::glyphs::PAUSE, theme::with_alpha(mark, morph));
+            super::glyphs::draw(ui, c + press_off, size, super::glyphs::PAUSE, theme::with_alpha(mark, morph));
         }
     }
     if r.clicked() && enabled {
         app.toggle();
     }
-    let (r, h, p) = btn(ui, 3, "next", "Next", enabled);
-    super::glyphs::draw(ui, r.rect.center(), icons[3] * (1.0 - 0.1 * p), super::glyphs::NEXT, ink(h, 1.0, dim));
+    let (r, _h, p) = btn(ui, 3, "next", "Next", enabled, false, None);
+    let p_off = if p > 0.05 { vec2(1.0, 1.0) } else { Vec2::ZERO };
+    super::glyphs::draw(ui, r.rect.center() + p_off, 24.0, super::glyphs::NEXT, theme::with_alpha(theme::text(), if enabled { 1.0 } else { 0.42 }));
     if r.clicked() && enabled {
         app.next();
     }
@@ -567,8 +657,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         Repeat::All => (super::glyphs::REPEAT, true),
         Repeat::One => (super::glyphs::REPEAT_ONE, true),
     };
-    let (r, h, p) = btn(ui, 4, "repeat", "Repeat", true);
-    super::glyphs::draw(ui, r.rect.center(), icons[4] * (1.0 - 0.1 * p), glyph, if on { app.accent_color() } else { ink(h, 0.55, 1.0) });
+    let (r, _h, p) = btn(ui, 4, "repeat", "Repeat", true, on, None);
+    let p_off = if p > 0.05 { vec2(1.0, 1.0) } else { Vec2::ZERO };
+    super::glyphs::draw(ui, r.rect.center() + p_off, 20.0, glyph, if on { theme::nuvia::INK } else { theme::text() });
     if r.clicked() {
         app.queue.repeat = match app.queue.repeat {
             Repeat::Off => Repeat::All,
@@ -716,11 +807,15 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         let y = rect.top() + 8.0 + egui::lerp(-3.0 * em..=0.5 * em, theme::ease_out(shown));
         let r = Rect::from_min_size(pos2(rect.center().x - size.x / 2.0, y), size);
         let resp = ui.interact(r, ui.scope_id().with("lyr-resume-btn"), if out.user_scrolling { Sense::click() } else { Sense::hover() });
-        let resp = named(resp, "Resume Autoscroll").on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = named(resp, "Resume Autoscroll");
+        let resp = if out.user_scrolling { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
         let hover = theme::anim_bool(ui.ctx(), "lyr-resume-h", resp.hovered() && out.user_scrolling, 0.25);
         let p = ui.painter().with_clip_rect(rect.expand2(vec2(0.0, 4.0)));
         p.rect_filled(r, 10.0, theme::with_alpha(Color32::WHITE, 0.10 * shown));
         p.rect_stroke(r, 10.0, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, 0.2 * shown)), egui::StrokeKind::Inside);
+        if resp.has_focus() && out.user_scrolling {
+            theme::focus_ring(ui.painter(), r, 10.0);
+        }
         let at = r.center() - g.size() / 2.0;
         if hover > 0.0
             && let Some((tex, glow_rect, uv)) = app.lyric_view.text_glow(ui.ctx(), g.clone(), at, 15.0)
@@ -741,7 +836,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
 
 fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    egui::ScrollArea::vertical().id_salt("plain-lyrics").auto_shrink(false).show(&mut child, |ui| {
+    egui::ScrollArea::vertical().id_salt("plain-lyrics").auto_shrink(false).animated(true).show(&mut child, |ui| {
         ui.label(egui::RichText::new("These lyrics aren't synced").font(theme::regular(13.0)).color(theme::text_faint()));
         ui.add_space(14.0);
         let style = &app.look().lyrics;
@@ -788,12 +883,23 @@ fn sync_label(k: SyncKind) -> &'static str {
 /// translation and romanization toggles, and this song's timing offset above them.
 pub(super) fn options_menu(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model::Track, lyrics: bool) {
     let resp = ui.interact(rect, ui.scope_id().with("np-options"), Sense::click());
-    let resp = named(resp, "Options").on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named(resp, "Options").on_hover_text("Options").on_hover_cursor(egui::CursorIcon::PointingHand);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.12);
-    ui.painter().circle_filled(rect.center(), 17.0, theme::glass(0.09 + 0.07 * h));
-    for dx in [-6.0, 0.0, 6.0] {
-        ui.painter().circle_filled(rect.center() + vec2(dx, 0.0), 1.9, theme::with_alpha(Color32::WHITE, 0.75 + 0.25 * h));
+    let pressed = resp.is_pointer_button_down_on();
+    let p_off = if pressed { vec2(0.8, 0.8) } else { Vec2::ZERO };
+    let s_off = if pressed { vec2(0.6, 0.6) } else { vec2(1.5, 1.5) };
+    let dark = theme::is_dark();
+    let bg = if dark { theme::nuvia::SURFACE_DARK } else { theme::nuvia::SURFACE };
+    let hover_bg = if dark { Color32::from_rgb(52, 48, 68) } else { Color32::from_rgb(235, 230, 255) };
+    let fill = if h > 0.05 { theme::lerp_color(bg, hover_bg, h) } else { bg };
+    let badge_rect = Rect::from_center_size(rect.center() + p_off, Vec2::splat(28.0));
+    theme::nuvia::paint_card(ui.painter(), badge_rect, 7.0, fill, theme::nuvia::INK, 1.4, s_off, theme::nuvia::INK);
+    if resp.has_focus() {
+        theme::focus_ring(ui.painter(), badge_rect, 7.0);
+    }
+    for dx in [-5.5, 0.0, 5.5] {
+        ui.painter().circle_filled(rect.center() + p_off + vec2(dx, 0.0), 1.8, theme::text());
     }
     egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(270.0);
@@ -892,7 +998,7 @@ fn menu_divider(ui: &mut Ui) {
 // ------------------------------------------------------------------ audio quality
 
 fn badge_font(small: bool) -> egui::FontId {
-    theme::semibold(if small { 9.0 } else { 11.0 })
+    theme::semibold(if small { 10.5 } else { 11.5 })
 }
 
 fn glyph_side(small: bool) -> f32 {
@@ -979,7 +1085,7 @@ pub(super) fn audio_badge(app: &App, ui: &mut Ui, at: egui::Pos2, small: bool) -
         x += icon_w + 5.0;
     }
     ui.painter().galley(pos2(x, at.y + (h - g.size().y) / 2.0), g, ink);
-    egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| audio_info_menu(ui, info));
+    egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| audio_info_menu(ui, info, &app.audio.status));
     w
 }
 
@@ -1000,11 +1106,11 @@ pub(super) fn audio_badge_icon(app: &App, ui: &mut Ui, center: egui::Pos2, small
     let accent = app.accent_color();
     let mark = theme::with_alpha(accent, 0.85 + 0.15 * hover);
     paint_quality_icon(ui, center, gh, info.atmos, mark);
-    egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| audio_info_menu(ui, info));
+    egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| audio_info_menu(ui, info, &app.audio.status));
 }
 
 /// What the stream is: its source, format and the numbers under those.
-fn audio_info_menu(ui: &mut Ui, info: &crate::hires::Info) {
+fn audio_info_menu(ui: &mut Ui, info: &crate::hires::Info, status: &crate::audio::AudioStatus) {
     ui.set_width(300.0);
     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
     ui.add_space(4.0);
@@ -1046,6 +1152,19 @@ fn audio_info_menu(ui: &mut Ui, info: &crate::hires::Info) {
     }
     if info.duration_ms > 0 {
         info_row(ui, "Duration", &super::fmt_time((info.duration_ms / 1000) as u32));
+    }
+    let out_rate = status.output_rate();
+    if out_rate > 0 {
+        let bits = status.output_bits();
+        let fmt = if status.output_float() { format!("{bits}-bit float") } else { format!("{bits}-bit") };
+        let label = if status.output_exclusive() {
+            format!("{} · {fmt} (Exclusive)", rate_text(out_rate))
+        } else if status.bit_perfect() {
+            format!("{} · {fmt} (Bit-Perfect)", rate_text(out_rate))
+        } else {
+            format!("{} · {fmt}", rate_text(out_rate))
+        };
+        info_row(ui, "Output", &label);
     }
     ui.add_space(6.0);
 }
@@ -1113,25 +1232,37 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     if h > 0.0 {
         ui.painter().rect_filled(rect, 8.0, theme::glass(0.08 * h));
     }
+    if resp.has_focus() {
+        theme::focus_ring(ui.painter(), rect, 8.0);
+    }
     ui.painter().text(pos2(rect.left() + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), *on, 0.16);
     let track = Rect::from_center_size(pos2(rect.right() - 30.0, rect.center().y), vec2(36.0, 20.0));
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     ui.painter().rect_filled(track, 10.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
+    ui.painter().rect_stroke(track, 10.0, egui::Stroke::new(1.2, theme::nuvia::INK), egui::StrokeKind::Inside);
     let knob = pos2(egui::lerp(track.left() + 10.0..=track.right() - 10.0, t), track.center().y);
-    ui.painter().circle_filled(knob, 8.0, Color32::WHITE);
+    ui.painter().circle_filled(knob, 7.5, Color32::WHITE);
+    ui.painter().circle_stroke(knob, 7.5, egui::Stroke::new(1.2, theme::nuvia::INK));
 }
 
-/// A small icon button (24 × 24).
+/// A small icon button (26 × 26).
 fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 24.0), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), if enabled { Sense::click() } else { Sense::hover() });
     let resp = named(resp, tip).on_hover_text(tip);
-    let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+    let resp = if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp.on_hover_cursor(egui::CursorIcon::NotAllowed)
+    };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.12);
     if h > 0.0 {
         ui.painter().rect_filled(rect, 7.0, theme::glass(0.12 * h));
     }
-    let a = if enabled { 0.6 + 0.35 * h } else { 0.25 };
+    if resp.has_focus() {
+        theme::focus_ring(ui.painter(), rect, 7.0);
+    }
+    let a = if enabled { 0.72 + 0.28 * h } else { 0.25 };
     widgets::icon_at(ui, rect.center(), glyph, 14.0, theme::with_alpha(Color32::WHITE, a));
     resp
 }
@@ -1148,7 +1279,10 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
     if fill.a() > 0 {
         ui.painter().rect_filled(rect, 7.0, fill);
     }
-    let color = if on { gold } else { theme::with_alpha(Color32::WHITE, 0.6 + 0.35 * h) };
+    if resp.has_focus() {
+        theme::focus_ring(ui.painter(), rect, 7.0);
+    }
+    let color = if on { gold } else { theme::with_alpha(Color32::WHITE, 0.72 + 0.28 * h) };
     ui.painter().galley_with_override_text_color(rect.center() - g.size() / 2.0, g, color);
     resp
 }

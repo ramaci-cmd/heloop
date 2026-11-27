@@ -14,14 +14,19 @@ path = "src/lib.rs"
 name = "notmusic"
 path = "src/main.rs"
 
+[[bin]]
+name = "hires-addon"
+path = "src/bin/hires_addon.rs"
+
 [package.metadata.android]
 package = "com.notmusic.app"
 apk_name = "notMusic"
 
-# [package.metadata.android.signing.release]
-# Configure release signing for production releases in CI/CD or dedicated release profile:
-# path = "release.keystore"
-# keystore_password = "..."
+[package.metadata.android.signing.release]
+path = "C:/Users/Elang/.android/debug.keystore"
+keystore_password = "android"
+key_password = "android"
+key_alias = "androiddebugkey"
 
 [package.metadata.android.sdk]
 min_sdk_version = 26
@@ -54,13 +59,14 @@ egui_extras = { version = "0.37.0", default-features = false, features = ["image
 env_logger = { version = "0.11.11", default-features = false, features = ["humantime"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 # Dolby Atmos from hi-res addons: E-AC-3 JOC decoded to stereo (dash.rs).
+# filmcraft-ac3 = "0.9.0"
 filmcraft-ac3 = "0.9.0"
 localzone = "0.3.1"
 log = "0.4.34"
 memmap2 = "0.9.11"
 raw-window-handle = "0.6"
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-flac", "symphonia-alac", "symphonia-wav", "symphonia-mp3", "symphonia-vorbis"] }
-rquickjs = "0.14.0"
+# rquickjs = "0.14.0" (deprecated in Spotify Edition; see KNOWN_ISSUES.md)
 roxmltree = "0.21.1"
 serde = { version = "1.0.229", features = ["derive"] }
 skrifa = "0.44.0"
@@ -68,7 +74,7 @@ sha1 = "0.10.7"
 sha2 = "0.10.9"
 hmac = "0.12.1"
 serde_json = "1.0.151"
-tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 url = "2.5.8"
 # The opt-in renderer: Vulkan, Metal on macOS (renderer.rs).
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"] }
@@ -101,7 +107,7 @@ jni = "0.21"
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.
 keyring = { version = "3.6.3", features = ["windows-native"] }
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_MediaFoundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Registry", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Win32_Devices_FunctionDiscovery", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_MediaFoundation", "Win32_Media_Multimedia", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The Secret Service (GNOME Keyring, KWallet) for the sign-ins.
