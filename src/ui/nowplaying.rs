@@ -53,9 +53,9 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                         super::shell::hgradient(&painter, fade, Color32::TRANSPARENT, solid);
                     }
                 }
-            } else if let Some(bg) = app.bg.as_ref().filter(|_| art && app.anim_bg && app.effective_perf_mode() != super::PerfMode::Low) {
+            } else if let Some(bg) = app.bg.as_ref().filter(|_| art && app.anim_bg && !app.bg_throttled && app.effective_perf_mode() != super::PerfMode::Low) {
                 let blend = theme::ease_in_out(((now - app.art_changed) / 1.4) as f32);
-                let level = if app.reactive_bg && app.playing() { app.audio.status.level() * b.reactive } else { 0.0 };
+                let level = if !app.bg_throttled && app.reactive_bg && app.playing() { app.audio.status.level() * b.reactive } else { 0.0 };
                 bg.paint(
                     &painter,
                     rect,
@@ -68,7 +68,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                         scale: b.scale + level.min(0.5) * 0.12,
                     },
                 );
-            } else if b.mode == BgMode::Solid || app.effective_perf_mode() == super::PerfMode::Low || !app.anim_bg {
+            } else if b.mode == BgMode::Solid || app.bg_throttled || app.effective_perf_mode() == super::PerfMode::Low || !app.anim_bg {
                 painter.rect_filled(rect, 0.0, look.solid());
             } else {
                 painter.rect_filled(rect, 0.0, theme::lerp_color(theme::bg(), app.accent_color(), 0.25));
@@ -178,7 +178,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     };
     // Linear 0..1 over the transition; each part eases its own slice of it.
     let shown = ui.ctx().animate_bool_with_time(egui::Id::unique("np-panel"), app.np_tab != NpTab::Art, 0.6 * theme::SPEED);
-    if shown > 0.0 && shown < 1.0 {
+    if shown > 0.0 && shown < 1.0 && !app.bg_throttled {
         // Every frame while sliding, not the now-playing view's usual 30 fps.
         ui.ctx().request_repaint();
     }
@@ -240,7 +240,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         // the new one fades in and rises into place from a third of the way.
         for (tab, key) in [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext")] {
             let w = ui.ctx().animate_bool_with_time(egui::Id::unique(key), panel_tab == tab, 0.45 * theme::SPEED);
-            if w > 0.0 && w < 1.0 {
+            if w > 0.0 && w < 1.0 && !app.bg_throttled {
                 ui.ctx().request_repaint();
             }
             let vis = if panel_tab == tab {
@@ -632,7 +632,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let a = now as f32 * 6.0;
         let pts: Vec<egui::Pos2> = (0..16).map(|i| c + press_off + vec2((a + i as f32 * 0.24).cos(), (a + i as f32 * 0.24).sin()) * 11.0).collect();
         ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(pts, egui::epaint::PathStroke::new(2.4, mark))));
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        if !app.bg_throttled {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        }
     } else {
         // The two marks cross-fade: the reference keeps its pause up through a buffer,
         // and a hard cut between them flickers.
@@ -677,7 +679,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             text_at(ui, pos2(x0, ty + 40.0), "No lyrics for this song", theme::regular(14.0), c, w);
             // Frames only for the fade-out.
             let wait = (since + 3.0 - now).max(0.0);
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(if wait > 0.0 { wait } else { 0.033 }));
+            if !app.bg_throttled {
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(if wait > 0.0 { wait } else { 0.033 }));
+            }
         }
     }
 }
@@ -790,7 +794,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     if let Some(s) = out.seek {
         app.actions.push(Action::Seek(s as f32));
     }
-    if out.animating {
+    if out.animating && !app.bg_throttled {
         ui.ctx().request_repaint();
     }
     // The extension's `.autoscroll-resume-button` (YouTube Music's rem is 10 px): a frosted
@@ -825,7 +829,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
             p.image(tex, glow_rect, uv, theme::with_alpha(glow, hover * shown));
         }
         p.galley_with_override_text_color(at, g, theme::with_alpha(Color32::WHITE, shown));
-        if shown < 1.0 {
+        if shown < 1.0 && !app.bg_throttled {
             ui.ctx().request_repaint();
         }
         if resp.clicked() {

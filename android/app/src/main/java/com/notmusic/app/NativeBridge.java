@@ -93,6 +93,18 @@ public final class NativeBridge {
     public static void startMediaService(Context context) {
         if (context == null) return;
         try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                int perm = context.checkSelfPermission("android.permission.POST_NOTIFICATIONS");
+                if (perm != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    Log.w(TAG, "POST_NOTIFICATIONS permission denied; media notification may be hidden");
+                    if (context instanceof android.app.Activity) {
+                        ((android.app.Activity) context).requestPermissions(
+                            new String[]{"android.permission.POST_NOTIFICATIONS"},
+                            1001
+                        );
+                    }
+                }
+            }
             Intent intent = new Intent(context, MediaPlaybackService.class);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent);
@@ -100,6 +112,8 @@ public final class NativeBridge {
                 context.startService(intent);
             }
             Log.i(TAG, "startForegroundService requested successfully");
+        } catch (SecurityException se) {
+            Log.e(TAG, "MediaPlaybackService blocked by missing permission: " + se.getMessage(), se);
         } catch (Exception e) {
             Log.e(TAG, "Failed to start MediaPlaybackService: " + e.getMessage(), e);
         }

@@ -508,6 +508,9 @@ pub struct App {
     anim_bg: bool,
     reactive_bg: bool,
     reduced_motion: bool,
+    /// Throttle FPS, animations, shaders, and motion decoding when minimized or unfocused.
+    pub bg_power_saver: bool,
+    pub bg_throttled: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
     sponsorblock: bool,
     /// Crossfade between songs, and over how many seconds.
@@ -874,6 +877,8 @@ impl App {
             anim_bg: get("anim_bg").is_none_or(|v| v == "1"),
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             reduced_motion: get("reduced_motion").is_some_and(|v| v == "1"),
+            bg_power_saver: get("bg_power_saver").is_none_or(|v| v == "1"),
+            bg_throttled: false,
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             crossfade: get("crossfade").is_some_and(|v| v == "1"),
             automix: get("automix").is_some_and(|v| v == "1"),
@@ -1185,7 +1190,7 @@ impl App {
     /// The newest frame of a motion clip, started the first time it's seen. The decoders
     /// on screen are capped so old pages don't leave threads behind.
     fn motion_sprite(&mut self, ctx: &egui::Context, key: String, url: &str, max_width: u32) -> Option<widgets::MotionSprite> {
-        if self.effective_perf_mode() == PerfMode::Low {
+        if self.effective_perf_mode() == PerfMode::Low || self.bg_throttled {
             return None;
         }
         // One decoder per release. The strip and the player ask for different sizes, and
@@ -1235,6 +1240,11 @@ impl App {
 
     pub fn tick_adaptive_perf(&mut self, now: f64) {
         if self.perf_mode != PerfMode::Adaptive {
+            return;
+        }
+        if self.bg_throttled || self.window_hidden {
+            self.adaptive_jank_count = 0;
+            self.adaptive_stable_since = now;
             return;
         }
         let dt = (now - self.last_frame).clamp(0.0, 1.0);
@@ -1293,7 +1303,7 @@ impl App {
 
 
 impl eframe::App for App {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         dev_pace();
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
         let now = ctx.input(|i| i.time);
@@ -1377,8 +1387,20 @@ impl eframe::App for App {
         }
         self.mini.tick(ctx, now);
         self.tray_window(ctx);
-        let android_background = cfg!(target_os = "android") && ctx.input(|i| !i.focused);
-        self.window_hidden = self.tray.is_some() || ctx.input(|i| i.viewport().minimized == Some(true)) || android_background;
+        let prev_hidden = self.window_hidden;
+        let (focused, minimized) = ctx.input(|i| (i.focused, i.viewport().minimized == Some(true)));
+        let android_background = cfg!(target_os = "android") && !focused;
+        self.window_hidden = self.tray.is_some() || minimized || android_background;
+        self.bg_throttled = self.bg_power_saver && (self.window_hidden || !focused);
+        if self.bg_throttled && !self.apple_motion.is_empty() {
+            self.apple_motion.clear();
+        }
+        if android_background && !prev_hidden
+            && let Some(storage) = frame.storage_mut()
+        {
+            self.save(storage);
+            storage.flush();
+        }
         self.sync_discord();
         self.sync_lastfm();
         self.sync_server_queue(ctx, now);
@@ -1405,7 +1427,18 @@ impl eframe::App for App {
         let eff_mode = self.effective_perf_mode();
         let now = ctx.input(|i| i.time);
         let is_scrolling = (now - self.last_scroll) < 0.35 || self.wheel_pending.length() > 0.5;
-        if is_scrolling || ctx.input(|i| i.pointer.is_decidedly_dragging() || i.smooth_scroll_delta != egui::Vec2::ZERO) {
+        if self.bg_throttled {
+            // Minimized, in tray, Android background, or switched to another app:
+            // drop to 1 FPS when hidden (4 FPS if unfocused desktop window) to save CPU/GPU.
+            let idle_dur = if !playing && !self.buffering {
+                Duration::from_secs(4)
+            } else if self.window_hidden {
+                Duration::from_millis(1000)
+            } else {
+                Duration::from_millis(250)
+            };
+            ctx.request_repaint_after(idle_dur);
+        } else if is_scrolling || ctx.input(|i| i.pointer.is_decidedly_dragging() || i.smooth_scroll_delta != egui::Vec2::ZERO) {
             ctx.request_repaint();
         } else if self.window_hidden {
             // In the tray, minimized, or Android background: nothing to draw, only player bookkeeping.
@@ -1455,7 +1488,10 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        theme::set_reduced_motion(&ctx, self.reduced_motion);
+        theme::set_reduced_motion(&ctx, self.reduced_motion || self.bg_throttled);
+        if self.bg_throttled && self.window_hidden {
+            return;
+        }
         self.shortcuts(&ctx);
         let now = ctx.input(|i| i.time);
         let screen = ctx.content_rect();
@@ -1743,6 +1779,7 @@ impl eframe::App for App {
         storage.set_string("anim_bg", b(self.anim_bg));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("reduced_motion", b(self.reduced_motion));
+        storage.set_string("bg_power_saver", b(self.bg_power_saver));
         storage.set_string("signature_api", self.signature_api.clone());
         storage.set_string("hires_source", self.hires_sources.join("\n"));
         storage.set_string("spotify_client_id", self.spotify_client_id.trim().to_owned());

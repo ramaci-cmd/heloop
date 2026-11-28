@@ -857,7 +857,7 @@ pub fn pause_bars(ui: &Ui, center: Pos2, r: f32, color: Color32) {
 /// they move at a steady rate instead of the page's slower one.
 pub fn equalizer(ui: &Ui, rect: Rect, time: f64, playing: bool, color: Color32) {
     let ctx = ui.ctx();
-    let on = theme::anim_bool(ctx, ui.scope_id().with("eq"), playing, 0.35);
+    let on = if theme::reduced_motion() { 0.0 } else { theme::anim_bool(ctx, ui.scope_id().with("eq"), playing, 0.35) };
     if on > 0.0 {
         let frame = ctx.cumulative_frame_nr();
         ctx.data_mut(|d| d.insert_temp(equalizer_id(), frame));
@@ -1311,7 +1311,9 @@ pub fn paint_remote(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint:
         Ok(egui::load::TexturePoll::Pending { .. }) => {
             ctx.data_mut(|d| d.insert_temp::<Option<f64>>(id, None));
             shimmer_band(ui, rect, radius, now);
-            ctx.request_repaint_after(std::time::Duration::from_millis(66));
+            if !theme::reduced_motion() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(66));
+            }
         }
         // A failed image keeps its plain placeholder.
         Err(_) => {}
@@ -1357,7 +1359,9 @@ pub fn skeleton_rows(ui: &mut Ui, time: f64, rows: usize) {
             ui.painter().rect_filled(b, radius, theme::glass(0.06));
             shimmer_band(ui, b, radius, time);
         }
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
+        if !theme::reduced_motion() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
+        }
     }
 }
 
@@ -1384,7 +1388,9 @@ pub fn skeleton(ui: &mut Ui, time: f64, rows: usize, card: f32) {
     }
     // The shimmer needs frames only while it's on screen, and 15 fps is plenty.
     if ui.is_rect_visible(Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top())) {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
+        if !theme::reduced_motion() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
+        }
     }
 }
 

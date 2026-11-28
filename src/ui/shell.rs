@@ -70,7 +70,7 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64, only: Opti
     // Now playing animates the shader itself, so keep the clock running for it too.
     let eff_mode = app.effective_perf_mode();
     let animated = matches!(b.mode, BgMode::Kawarp | BgMode::CoverFullbleed) && b.speed > 0.0;
-    let moving = eff_mode == super::PerfMode::High && app.anim_bg && animated && app.playing();
+    let moving = !app.bg_throttled && eff_mode == super::PerfMode::High && app.anim_bg && animated && app.playing();
     if moving {
         app.bg_time += dt * b.speed as f64;
     }
@@ -81,14 +81,14 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64, only: Opti
     painter.rect_filled(screen, 0.0, base_color(app));
     let art = matches!(mode, BgMode::Kawarp | BgMode::CoverStatic | BgMode::CoverFullbleed);
     // In Low (Battery Saver) or when shader is disabled or covered, avoid heavy shader passes.
-    let enable_shader = app.anim_bg && eff_mode != super::PerfMode::Low && only.is_none();
+    let enable_shader = !app.bg_throttled && app.anim_bg && eff_mode != super::PerfMode::Low && only.is_none();
     if let Some(bg) = app.bg.as_ref().filter(|_| art && enable_shader) {
         let blend = theme::ease_in_out(((now - app.art_changed) / 1.4) as f32);
-        if blend < 1.0 {
+        if blend < 1.0 && !app.bg_throttled {
             // The crossfade to new art finishes even while paused.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
-        let level = if eff_mode == super::PerfMode::High && app.reactive_bg && app.playing() {
+        let level = if !app.bg_throttled && eff_mode == super::PerfMode::High && app.reactive_bg && app.playing() {
             app.audio.status.level() * b.reactive
         } else {
             0.0
@@ -1250,7 +1250,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64, frosted: bool) {
         let a = now as f32 * 6.0;
         let pts: Vec<Pos2> = (0..16).map(|i| c + press_off + vec2((a + i as f32 * 0.24).cos(), (a + i as f32 * 0.24).sin()) * 8.0).collect();
         ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(pts, egui::epaint::PathStroke::new(2.2, fg))));
-        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        if !app.bg_throttled {
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        }
     } else {
         // The glyphs cross-fade rather than swap: the site keeps its pause mark up
         // through a buffer, and a hard cut between the two weights flickers.

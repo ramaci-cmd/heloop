@@ -703,7 +703,18 @@ impl App {
             h.loading_more = None;
             h.picks_loading = false;
         }
-        self.toast(e);
+        let lower = e.to_ascii_lowercase();
+        let msg = if lower.contains("dns error")
+            || lower.contains("failed to lookup")
+            || lower.contains("network is unreachable")
+            || lower.contains("connection refused")
+            || lower.contains("timed out")
+        {
+            format!("You appear to be offline or the connection failed. Downloaded songs remain playable. ({e})")
+        } else {
+            e
+        };
+        self.toast(msg);
     }
 }
 

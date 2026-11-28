@@ -370,6 +370,15 @@ public class MediaPlaybackService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        Log.i(TAG, "App task removed, stopping playback service cleanly");
+        NativeBridge.onMediaCommand(NativeBridge.CMD_STOP);
+        stopForeground(true);
+        stopSelf();
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public void onDestroy() {
         Log.i(TAG, "MediaPlaybackService onDestroy");
         unregisterNoisyReceiver();

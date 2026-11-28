@@ -255,19 +255,20 @@ impl App {
                 k(egui::Key::Q),
                 k(egui::Key::F),
                 i.key_pressed(egui::Key::Escape),
+                i.key_pressed(egui::Key::BrowserBack),
                 ctrl(egui::Key::ArrowUp),
                 ctrl(egui::Key::ArrowDown),
                 // Once per press: holding it doesn't flip back and forth.
                 i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::M, pressed: true, repeat: false, modifiers, .. } if modifiers.ctrl)),
             )
         });
-        let (space, back, fwd, next, prev, lyr, queue, full, esc, vol_up, vol_down, mini) = i;
+        let (space, back, fwd, next, prev, lyr, queue, full, esc, android_back, vol_up, vol_down, mini) = i;
         if mini {
             self.actions.push(Action::Mini(!self.mini.target()));
         }
         // The mini player has no pages or now playing to go to, nor does a window on
         // its way back until it's there.
-        let (back, fwd, lyr, queue, full, esc) = if self.mini.busy() { (false, false, false, false, false, false) } else { (back, fwd, lyr, queue, full, esc) };
+        let (back, fwd, lyr, queue, full, esc, android_back) = if self.mini.busy() { (false, false, false, false, false, false, false) } else { (back, fwd, lyr, queue, full, esc, android_back) };
         if space {
             self.toggle();
         }
@@ -294,8 +295,12 @@ impl App {
         if full && self.np_open {
             self.set_fullscreen(ctx, !self.fullscreen);
         }
-        if esc {
+        if esc || android_back {
             if self.dialog.is_some() || self.notes_dialog.is_some() {
+                if android_back {
+                    self.dialog = None;
+                    self.notes_dialog = None;
+                }
                 // Modals handle Escape in their own draw pass.
             } else if self.search_focused && !self.suggestions.1.is_empty() {
                 self.search_focused = false;
@@ -308,6 +313,8 @@ impl App {
                 self.set_fullscreen(ctx, false);
             } else if self.np_open {
                 self.np_open = false;
+            } else if android_back {
+                self.nav_back();
             }
         }
         if vol_up || vol_down {

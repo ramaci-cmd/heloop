@@ -38,12 +38,19 @@ struct State {
 static STATE: LazyLock<RwLock<State>> =
     LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder() }));
 
-/// Music\notMusic.
+/// Music\notMusic on desktop, or `<data_dir>/downloads` on Android (writable app storage).
 pub fn default_folder() -> PathBuf {
-    let base = directories::UserDirs::new()
-        .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("notMusic")
+    #[cfg(target_os = "android")]
+    {
+        crate::data_dir().join("downloads")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let base = directories::UserDirs::new()
+            .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
+            .unwrap_or_else(|| PathBuf::from("."));
+        base.join("notMusic")
+    }
 }
 
 /// Load the index; `folder` is the saved setting (empty for the default).
@@ -255,5 +262,71 @@ mod tests {
         let t = track("What? / Why: \"Now\"...", vec![Link { name: "AC/DC".into(), id: None }]);
         assert_eq!(file_stem(&t), "AC_DC - What_ _ Why_ _Now_");
         assert_eq!(file_stem(&track("...", Vec::new())), "abc");
+    }
+
+    #[test]
+    fn downloads_normal_empty_invalid_and_large() {
+        let dir = std::env::temp_dir().join(format!("notmusic_dl_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // 1. Input salah / corrupt: downloads.json rusak & folder kosong -> fallback aman
+        std::fs::write(dir.join("downloads.json"), b"{not valid json").unwrap();
+        init(&dir, "");
+        assert!(list().is_empty());
+        assert_eq!(folder(), default_folder());
+
+        // Set folder ke dir/music agar terisolasi
+        let dl_dir = dir.join("music");
+        init(&dir, dl_dir.to_str().unwrap());
+        assert_eq!(folder(), dl_dir);
+
+        let make_track = |id: &str, title: &str, artist: &str| Track {
+            id: id.into(),
+            title: title.into(),
+            artists: if artist.is_empty() { Vec::new() } else { vec![Link { name: artist.into(), id: None }] },
+            album: None,
+            duration: Some(180),
+            thumbs: Vec::new(),
+            track_nr: None,
+            plays: None,
+            music_video: false,
+        };
+
+        // 2. Input normal: simpan audio DASH ftyp+dash -> jadi M4A , terbaca di list/open/song_for
+        let mut fake_mp4 = vec![0u8; 32];
+        fake_mp4[4..8].copy_from_slice(b"ftyp");
+        fake_mp4[8..12].copy_from_slice(b"dash");
+        let t1 = make_track("vid1", "Song One", "Artist A");
+        let p1 = save(&t1, &fake_mp4, 180_000, Some(-1.5), None, Some("mv1".into())).unwrap();
+        assert_eq!(p1.extension().and_then(|e| e.to_str()), Some("m4a"));
+        assert_eq!(&std::fs::read(&p1).unwrap()[8..12], b"M4A ");
+        assert_eq!(path("vid1").as_deref(), Some(p1.as_path()));
+        assert_eq!(song_for("mv1").map(|t| t.id).as_deref(), Some("vid1"));
+        assert!(open("vid1").is_some());
+
+        // 3. Input kosong / non-mp4 + duplikat nama file: jatuh ke .webm dan suffix (2)
+        let t2 = make_track("vid2", "", "");
+        let p2 = save(&t2, b"webm-bytes", 10_000, None, None, None).unwrap();
+        assert_eq!(p2.extension().and_then(|e| e.to_str()), Some("webm"));
+        let t3 = make_track("vid3", "Song One", "Artist A");
+        let p3 = save(&t3, &fake_mp4, 10_000, None, None, None).unwrap();
+        assert!(p3.file_name().unwrap().to_string_lossy().contains("(2)"));
+
+        // 4. File terhapus dari disk -> hilang dari list(), path(), song_for()
+        std::fs::remove_file(&p1).unwrap();
+        assert!(path("vid1").is_none());
+        assert!(song_for("mv1").is_none());
+
+        // 5. Data besar: 200 lagu & judul sangat panjang (>150 char)
+        let long_title = "A".repeat(220);
+        for i in 0..200 {
+            let t = make_track(&format!("bulk_{i}"), &long_title, "Bulk");
+            let p = save(&t, b"webm", 5_000, None, None, None).unwrap();
+            assert!(p.file_stem().unwrap().to_string_lossy().len() <= 160);
+        }
+        assert_eq!(list().len(), 202); // vid2, vid3 + 200 bulk
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

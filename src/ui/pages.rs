@@ -1568,6 +1568,15 @@ fn settings_performance(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(
             ui,
+            "Background Power Saver",
+            Some("Drops FPS to minimum and pauses animations, shaders, and motion video when minimized or switched to another app, while keeping audio lossless."),
+            |ui| {
+                toggle(ui, &mut app.bg_power_saver, "Background Power Saver");
+            },
+        );
+        divider(ui);
+        setting_row(
+            ui,
             "Fluid Background Shader",
             Some("Domain-warped album art backdrop. Automatically paused in Power Saver mode to save GPU."),
             |ui| {

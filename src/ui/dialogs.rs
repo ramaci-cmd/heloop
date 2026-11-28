@@ -233,6 +233,9 @@ pub(super) fn text_field(ui: &mut Ui, label: &str, text: &mut String, multiline:
         inner,
         edit.hint_text(egui::RichText::new(hint).color(theme::text_faint())).font(theme::regular(14.0)).frame(egui::Frame::NONE).desired_width(inner.width()),
     );
+    if resp.gained_focus() || (super::shell::is_mobile(ui.ctx()) && resp.has_focus()) {
+        resp.scroll_to_me(Some(egui::Align::Center));
+    }
     let focus = theme::anim_bool(ui.ctx(), resp.id.with("focus"), resp.has_focus(), 0.15);
     let fill = theme::surface_fill();
     let border_w = 1.5 + 0.5 * focus;

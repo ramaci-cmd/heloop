@@ -14,14 +14,27 @@ use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const API_KEY: &str = "f66d99b311f6d58e14be93a8a6cd8893";
-const SECRET: &str = "403541d654c21a4fcd515c9b3eb474d9";
 const ROOT: &str = "https://ws.audioscrobbler.com/2.0/";
 const VAULT: &str = "lastfm";
 /// Last.fm takes up to 50 scrobbles per request.
 const BATCH: usize = 50;
 /// How long to wait for the user to allow access in the browser.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(300);
+
+fn credentials() -> anyhow::Result<(String, String)> {
+    let key = option_env!("LASTFM_API_KEY")
+        .map(str::to_owned)
+        .or_else(|| std::env::var("LASTFM_API_KEY").ok())
+        .filter(|s| !s.is_empty());
+    let secret = option_env!("LASTFM_API_SECRET")
+        .map(str::to_owned)
+        .or_else(|| std::env::var("LASTFM_API_SECRET").ok())
+        .filter(|s| !s.is_empty());
+    match (key, secret) {
+        (Some(k), Some(s)) => Ok((k, s)),
+        _ => anyhow::bail!("Last.fm API credentials are not configured (LASTFM_API_KEY / LASTFM_API_SECRET)"),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Scrobble {
@@ -76,9 +89,10 @@ pub fn sign_out() {
 /// Ask the user to allow ytm-rs on last.fm (in their browser) and wait until they do.
 /// Returns the account name.
 pub async fn sign_in(http: &reqwest::Client) -> anyhow::Result<String> {
+    let (api_key, _) = credentials()?;
     let token = call(http, "auth.getToken", &[], None, false).await?;
     let token = token["token"].as_str().ok_or_else(|| anyhow::anyhow!("no token from Last.fm"))?.to_owned();
-    open_browser(&format!("https://www.last.fm/api/auth/?api_key={API_KEY}&token={token}"));
+    open_browser(&format!("https://www.last.fm/api/auth/?api_key={api_key}&token={token}"));
     let t0 = std::time::Instant::now();
     loop {
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -195,7 +209,7 @@ impl std::fmt::Display for ApiError {
 impl std::error::Error for ApiError {}
 
 /// md5 of every parameter as name+value, sorted by name, then the secret.
-fn signature(params: &[(&str, &str)]) -> String {
+fn signature(params: &[(&str, &str)], secret: &str) -> String {
     let mut sorted = params.to_vec();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
     let mut h = Md5::new();
@@ -203,17 +217,18 @@ fn signature(params: &[(&str, &str)]) -> String {
         h.update(k.as_bytes());
         h.update(v.as_bytes());
     }
-    h.update(SECRET.as_bytes());
+    h.update(secret.as_bytes());
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 async fn call(http: &reqwest::Client, method: &str, params: &[(&str, &str)], sk: Option<&str>, post: bool) -> anyhow::Result<Value> {
-    let mut all = vec![("method", method), ("api_key", API_KEY)];
+    let (api_key, secret) = credentials()?;
+    let mut all = vec![("method", method), ("api_key", api_key.as_str())];
     all.extend_from_slice(params);
     if let Some(sk) = sk {
         all.push(("sk", sk));
     }
-    let sig = signature(&all);
+    let sig = signature(&all, &secret);
     all.push(("api_sig", &sig));
     all.push(("format", "json"));
     let req = if post { http.post(ROOT).form(&all) } else { http.get(ROOT).query(&all) };
@@ -244,9 +259,11 @@ mod tests {
 
     #[test]
     fn signature_sorts_params_and_appends_the_secret() {
-        let sig = signature(&[("method", "auth.getToken"), ("api_key", API_KEY)]);
+        let key = "test_key";
+        let secret = "test_secret";
+        let sig = signature(&[("method", "auth.getToken"), ("api_key", key)], secret);
         let mut h = Md5::new();
-        h.update(format!("api_key{API_KEY}methodauth.getToken{SECRET}"));
+        h.update(format!("api_key{key}methodauth.getToken{secret}"));
         let want: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(sig, want);
     }
