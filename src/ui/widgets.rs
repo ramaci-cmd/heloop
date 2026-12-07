@@ -1203,16 +1203,33 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
             ui.ctx().data_mut(|d| d.remove::<f32>(target_id));
         }
     }
+    let scroll_in = capture_scroll_input(ui);
     // Give the last page enough trailing room to land exactly on its first item.
     let content_width = (last_start as f32 * step + viewport).max(count as f32 * step - gap);
+    let mut first_shape = egui::layers::ShapeIdx(0);
+    let mut last_shape = egui::layers::ShapeIdx(0);
     let out = area.show(ui, |ui| ui.horizontal_top(|ui| {
         ui.set_min_width(content_width);
-        add(ui)
+        first_shape = next_shape_idx(ui);
+        let r = add(ui);
+        last_shape = next_shape_idx(ui);
+        r
     }).inner);
     ui.ctx().data_mut(|d| d.insert_temp(viewport_id, out.inner_rect.width()));
 
     // Disambiguate vertical vs horizontal gesture on touch devices so parent page scrolls cleanly.
     disambiguate_h_scroll(ui, sid, state_id, current);
+    rubber_band_axis(
+        ui,
+        out.id,
+        out.inner_rect,
+        out.content_size.x,
+        out.state.clamped_offset().x,
+        true,
+        scroll_in,
+        first_shape,
+        last_shape,
+    );
 
     (out.inner, reached_end)
 }
@@ -1394,9 +1411,178 @@ pub fn skeleton(ui: &mut Ui, time: f64, rows: usize, card: f32) {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ScrollInput {
+    hover_pos: Option<Pos2>,
+    press_origin: Option<Pos2>,
+    interact_pos: Option<Pos2>,
+    is_dragging: bool,
+    drag_delta: Vec2,
+    wheel_delta: Vec2,
+    dt: f32,
+}
+
+/// Capture wheel/trackpad/drag deltas before `ScrollArea::show` consumes them.
+pub(super) fn capture_scroll_input(ui: &Ui) -> ScrollInput {
+    ui.input(|i| {
+        ScrollInput {
+            hover_pos: i.pointer.hover_pos(),
+            press_origin: i.pointer.press_origin(),
+            interact_pos: i.pointer.interact_pos(),
+            is_dragging: i.pointer.is_decidedly_dragging(),
+            drag_delta: i.pointer.delta(),
+            wheel_delta: i.smooth_scroll_delta,
+            dt: i.stable_dt.clamp(0.001, 0.05),
+        }
+    })
+}
+
+pub(super) fn next_shape_idx(ui: &Ui) -> egui::layers::ShapeIdx {
+    ui.ctx()
+        .graphics(|g| g.get(ui.layer_id()).map_or(egui::layers::ShapeIdx(0), |l| l.next_idx()))
+}
+
+#[derive(Clone, Copy, Default)]
+struct RubberState {
+    disp: f32,
+    vel: f32,
+}
+
+/// Pure spring-damper physics step for rubber-band overscroll along one axis.
+pub(super) fn step_rubber(
+    disp: &mut f32,
+    vel: &mut f32,
+    at_start: bool,
+    at_end: bool,
+    is_dragging: bool,
+    drag_delta: f32,
+    wheel_delta: f32,
+    dt: f32,
+) {
+    const MAX_STRETCH: f32 = 88.0;
+
+    if is_dragging {
+        if (at_start && drag_delta > 0.0) || (at_end && drag_delta < 0.0) || disp.abs() > 0.35 {
+            let resist = 1.0 / (1.0 + disp.abs() / 42.0);
+            *disp = (*disp + drag_delta * 0.55 * resist).clamp(-MAX_STRETCH, MAX_STRETCH);
+            if !at_start && *disp > 0.0 {
+                *disp = 0.0;
+            }
+            if !at_end && *disp < 0.0 {
+                *disp = 0.0;
+            }
+            *vel = 0.0;
+        }
+        return;
+    }
+
+    if wheel_delta.abs() > 0.01 {
+        if (at_start && wheel_delta > 0.0) || (at_end && wheel_delta < 0.0) {
+            let resist = 1.0 / (1.0 + disp.abs() / 36.0);
+            *disp = (*disp + wheel_delta * 0.42 * resist).clamp(-MAX_STRETCH, MAX_STRETCH);
+            *vel = (*vel + wheel_delta * 2.4).clamp(-650.0, 650.0);
+        } else if (*disp > 0.0 && wheel_delta < 0.0) || (*disp < 0.0 && wheel_delta > 0.0) {
+            *disp = (*disp + wheel_delta * 0.6).clamp(-MAX_STRETCH, MAX_STRETCH);
+            *vel *= 0.3;
+        }
+    }
+
+    if disp.abs() > 0.0 || vel.abs() > 0.0 {
+        // Critically-ish damped spring: crisp ~0.35s bounce back to rest.
+        const STIFFNESS: f32 = 210.0;
+        const DAMPING: f32 = 25.0;
+        let accel = -STIFFNESS * *disp - DAMPING * *vel;
+        *vel += accel * dt;
+        *disp = (*disp + *vel * dt).clamp(-MAX_STRETCH, MAX_STRETCH);
+        if disp.abs() < 0.35 && vel.abs() < 4.0 {
+            *disp = 0.0;
+            *vel = 0.0;
+        }
+    }
+}
+
+pub(super) fn rubber_band_y<R>(
+    ui: &mut Ui,
+    out: &egui::scroll_area::ScrollAreaOutput<R>,
+    input: ScrollInput,
+    first_shape: egui::layers::ShapeIdx,
+    last_shape: egui::layers::ShapeIdx,
+) {
+    rubber_band_axis(
+        ui,
+        out.id,
+        out.inner_rect,
+        out.content_size.y,
+        out.state.clamped_offset().y,
+        false,
+        input,
+        first_shape,
+        last_shape,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rubber_band_axis(
+    ui: &mut Ui,
+    scroll_id: egui::Id,
+    inner_rect: Rect,
+    content_extent: f32,
+    offset: f32,
+    horizontal: bool,
+    input: ScrollInput,
+    first_shape: egui::layers::ShapeIdx,
+    last_shape: egui::layers::ShapeIdx,
+) {
+    if theme::reduced_motion() || last_shape.0 <= first_shape.0 {
+        return;
+    }
+    let viewport = if horizontal { inner_rect.width() } else { inner_rect.height() };
+    let max_scroll = (content_extent - viewport).max(0.0);
+    let at_start = offset <= 0.5;
+    let at_end = offset >= max_scroll - 1.0;
+
+    let hovered = input.hover_pos.is_some_and(|p| inner_rect.contains(p));
+    let pointer_in_drag = input.is_dragging
+        && input.press_origin.or(input.interact_pos).is_some_and(|p| inner_rect.contains(p));
+    let drag_delta = if horizontal { input.drag_delta.x } else { input.drag_delta.y };
+    let raw_wheel = if horizontal { input.wheel_delta.x } else { input.wheel_delta.y };
+    let wheel_delta = if hovered { raw_wheel } else { 0.0 };
+
+    let rb_id = scroll_id.with(if horizontal { "rb_x" } else { "rb_y" });
+    let mut state: RubberState = ui.ctx().data(|d| d.get_temp(rb_id).unwrap_or_default());
+    if !hovered && !pointer_in_drag && state.disp == 0.0 && state.vel == 0.0 {
+        return;
+    }
+
+    step_rubber(
+        &mut state.disp,
+        &mut state.vel,
+        at_start,
+        at_end,
+        pointer_in_drag,
+        drag_delta,
+        wheel_delta,
+        input.dt,
+    );
+    ui.ctx().data_mut(|d| d.insert_temp(rb_id, state));
+
+    if state.disp.abs() >= 0.35 {
+        let delta = if horizontal { vec2(state.disp, 0.0) } else { vec2(0.0, state.disp) };
+        let layer = ui.layer_id();
+        ui.ctx().graphics_mut(|g| {
+            let list = g.entry(layer);
+            let end = last_shape.0.min(list.next_idx().0);
+            for idx in first_shape.0..end {
+                list.mutate_shape(egui::layers::ShapeIdx(idx), |c| c.shape.translate(delta));
+            }
+        });
+        ui.ctx().request_repaint();
+    }
+}
+
 #[cfg(test)]
 mod shelf_scroll_tests {
-    use super::{shelf_page_starts, shelf_page_target};
+    use super::{shelf_page_starts, shelf_page_target, step_rubber};
 
     #[test]
     fn arrows_visit_aligned_pages_in_both_directions() {
@@ -1417,5 +1603,20 @@ mod shelf_scroll_tests {
         assert_eq!(shelf_page_starts(1, 3), [0]);
         // The old last page is between new page starts after more picks arrive.
         assert_eq!(shelf_page_target(&shelf_page_starts(11, 3), 436.0, 2.0 * 436.0, 1), 3.0 * 436.0);
+    }
+
+    #[test]
+    fn rubber_band_stretches_at_edges_and_springs_back_to_zero() {
+        let mut disp = 0.0;
+        let mut vel = 0.0;
+        // Wheel scroll down past bottom edge lifts content upward (disp < 0).
+        step_rubber(&mut disp, &mut vel, false, true, false, 0.0, -60.0, 0.016);
+        assert!(disp < -5.0 && vel < 0.0);
+        // Subsequent frames without input spring smoothly back to 0.
+        for _ in 0..80 {
+            step_rubber(&mut disp, &mut vel, false, true, false, 0.0, 0.0, 0.016);
+        }
+        assert_eq!(disp, 0.0);
+        assert_eq!(vel, 0.0);
     }
 }

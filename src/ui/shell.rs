@@ -1663,9 +1663,14 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
 /// Current track plus everything after it. Shared by the drawer and now playing.
 pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let rows = super::pages::Rows::new(app, ui.input(|i| i.time));
-    egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false).animated(true).show(ui, |ui| {
+    let scroll_in = widgets::capture_scroll_input(ui);
+    let mut first_shape = egui::layers::ShapeIdx(0);
+    let mut last_shape = egui::layers::ShapeIdx(0);
+    let out = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false).animated(true).show(ui, |ui| {
+        first_shape = widgets::next_shape_idx(ui);
         if app.queue.tracks.is_empty() {
             ui.label(egui::RichText::new("Nothing queued yet").color(theme::text_dim()));
+            last_shape = widgets::next_shape_idx(ui);
             return;
         }
         let start = app.queue.index.unwrap_or(0);
@@ -1753,7 +1758,9 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 }
             }
         });
+        last_shape = widgets::next_shape_idx(ui);
     });
+    widgets::rubber_band_y(ui, &out, scroll_in, first_shape, last_shape);
 }
 
 // ------------------------------------------------------------------ toast

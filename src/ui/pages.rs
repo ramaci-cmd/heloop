@@ -58,57 +58,6 @@ fn feed_tile(ui: &Ui, square: bool) -> f32 {
     ((width - 20.0 * (cols - 1) as f32) / cols as f32).max(min)
 }
 
-/// Rubber-band / elastic overscroll visual (iOS HIG §Scroll Views).
-/// Paints a gradient "stretch" strip at the bottom edge when the user drags past
-/// the content end. Springs back in ~300 ms ease-out when released.
-/// Purely visual; the scroll position itself never moves past the edge.
-fn rubber_band(ui: &mut Ui, out: &egui::scroll_area::ScrollAreaOutput<()>, now: f64) {
-    let id_rb = out.id.with("rb");
-    let scroll_y = out.state.clamped_offset().y;
-    let max_y = (out.content_size.y - out.inner_rect.height()).max(0.0);
-    let at_bottom = scroll_y >= max_y - 1.0;
-    let drag_delta = ui.input(|i| i.pointer.delta().y);
-    let is_dragging = ui.input(|i| i.pointer.is_decidedly_dragging());
-
-    let (mut peak, mut release_t): (f32, f64) =
-        ui.ctx().data(|d| d.get_temp(id_rb).unwrap_or((0.0_f32, f64::NEG_INFINITY)));
-
-    if is_dragging && at_bottom && drag_delta < 0.0 {
-        // shortcut: sqrt compression coefficient 0.45, capped at 80 px; tune if too strong
-        peak = (peak + (-drag_delta) * 0.45).min(80.0);
-        release_t = f64::NEG_INFINITY;
-    } else if !is_dragging && peak > 0.5 {
-        if release_t == f64::NEG_INFINITY {
-            release_t = now;
-        }
-        let remaining = peak * (1.0 - theme::ease_out(((now - release_t) / 0.3) as f32));
-        if remaining < 0.5 {
-            peak = 0.0;
-            release_t = f64::NEG_INFINITY;
-        } else {
-            peak = remaining;
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
-        }
-    } else if !is_dragging {
-        peak = 0.0;
-        release_t = f64::NEG_INFINITY;
-    }
-    ui.ctx().data_mut(|d| d.insert_temp(id_rb, (peak, release_t)));
-
-    if peak > 0.5 {
-        let rect = out.inner_rect;
-        let strip = Rect::from_min_max(
-            pos2(rect.left(), rect.bottom() - peak),
-            pos2(rect.right(), rect.bottom()),
-        );
-        let painter = ui.painter().with_clip_rect(rect);
-        let base = ui.visuals().selection.bg_fill;
-        let alpha = peak / 80.0 * 0.22; // max ~22% opacity at full stretch
-        super::shell::vgradient(&painter, strip, theme::with_alpha(base, 0.0), theme::with_alpha(base, alpha));
-        ui.ctx().request_repaint();
-    }
-}
-
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     let t = theme::ease_out(((now - app.page_changed) / 0.32) as f32);
     if t < 1.0 {
@@ -155,7 +104,11 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
     }
+    let scroll_in = widgets::capture_scroll_input(ui);
+    let mut first_shape = egui::layers::ShapeIdx(0);
+    let mut last_shape = egui::layers::ShapeIdx(0);
     let out = area.show(ui, |ui| {
+        first_shape = widgets::next_shape_idx(ui);
         let max_w = if super::shell::is_mobile(ui.ctx()) {
             ui.available_width()
         } else {
@@ -178,10 +131,9 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         // Room to scroll the last rows clear of the player bar / bottom nav.
         let pad = if super::shell::is_mobile(ui.ctx()) { 136.0 } else { app.bar_height() + 30.0 };
         ui.add_space(pad);
+        last_shape = widgets::next_shape_idx(ui);
     });
-    // Rubber-band overscroll: elastic stretch visual when dragging past the bottom/right edge.
-    // iOS HIG coefficient ~0.4, spring-back ease-out 300 ms.
-    rubber_band(ui, &out, now);
+    widgets::rubber_band_y(ui, &out, scroll_in, first_shape, last_shape);
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
     // Infinite scroll on home: fetch the next shelves when nearing the bottom.
     if page == Page::Home {
