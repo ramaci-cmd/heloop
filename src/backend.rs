@@ -1188,8 +1188,14 @@ impl Backend {
                     Resp::SearchForgotten
                 }
                 Req::Album { id, load } => {
-                    let spotify_logged_in = self.spotify.read().await.is_logged_in();
+                    let spotify_logged_in = self.has_spotify_session().await;
                     if spotify_logged_in && is_spotify_id(&id) {
+                        if let Some(pf) = self.spotify_pathfinder().await {
+                            match pf.album(&id).await {
+                                Ok(c) => return Ok(Some(Resp::Collection { load, c, more: false })),
+                                Err(e) => log::warn!("Spotify Pathfinder album {id} failed: {e:#}; trying Web API"),
+                            }
+                        }
                         let mut client = self.spotify.write().await;
                         let sp_album = client.get_album(&id).await?;
                         let c = sp_album.to_collection();
@@ -1496,20 +1502,32 @@ impl Backend {
                     Resp::Radio { seed, tracks }
                 }
                 Req::PlayCollection { target } => {
-                    let spotify_logged_in = self.spotify.read().await.is_logged_in();
+                    let spotify_logged_in = self.has_spotify_session().await;
                     let tracks = match &target {
                         Target::Album(id) => {
                             if spotify_logged_in && is_spotify_id(id) {
-                                let mut client = self.spotify.write().await;
-                                client.get_album(id).await?.to_collection().tracks
+                                if let Some(pf) = self.spotify_pathfinder().await
+                                    && let Ok(c) = pf.album(id).await
+                                {
+                                    c.tracks
+                                } else {
+                                    let mut client = self.spotify.write().await;
+                                    client.get_album(id).await?.to_collection().tracks
+                                }
                             } else {
                                 ytm::album(api, id).await?.tracks
                             }
                         }
                         Target::Playlist(id) => {
                             if spotify_logged_in && is_spotify_id(id) {
-                                let mut client = self.spotify.write().await;
-                                client.get_full_playlist(id).await?.to_collection().tracks
+                                if let Some(pf) = self.spotify_pathfinder().await
+                                    && let Ok(pl) = pf.playlist(id, |_, _| {}).await
+                                {
+                                    pl.tracks.iter().filter_map(|t| t.to_model_track()).collect()
+                                } else {
+                                    let mut client = self.spotify.write().await;
+                                    client.get_full_playlist(id).await?.to_collection().tracks
+                                }
                             } else {
                                 ytm::playlist(api, id, me, None).await?.tracks
                             }

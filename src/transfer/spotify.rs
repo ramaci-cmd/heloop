@@ -31,7 +31,7 @@ const PAGE: usize = 343;
 const LIBRARY_PAGE: usize = 50;
 const CDN: &str = "https://open.spotifycdn.com/cdn/build/web-player/";
 /// The persisted queries this reads, found in the web player's bundle.
-const OPERATIONS: [&str; 5] = ["fetchPlaylist", "fetchLibraryTracks", "libraryV3", "profileAttributes", "home"];
+const OPERATIONS: [&str; 6] = ["fetchPlaylist", "fetchLibraryTracks", "libraryV3", "profileAttributes", "home", "getAlbum"];
 /// Where the query hashes are cached, so a new bundle (several MB) is read once per web-player release.
 const HASH_CACHE: &str = "spotify_queries.json";
 
@@ -471,6 +471,115 @@ impl Client {
         pages.sort_by_key(|(offset, _)| *offset);
         items.extend(pages.into_iter().flat_map(|(_, page)| page));
         to_playlist(name, &items)
+    }
+
+    /// Fetch a Spotify album via Pathfinder GraphQL (avoids Web API `/v1/albums` 429 rate limits).
+    pub async fn album(&self, id: &str) -> Result<crate::backend::Collection> {
+        use crate::backend::Collection;
+        use crate::model::{Link, Track as ModelTrack};
+
+        let body = self
+            .query(
+                "getAlbum",
+                json!({
+                    "uri": format!("spotify:album:{id}"),
+                    "locale": "",
+                    "offset": 0,
+                    "limit": 100
+                }),
+            )
+            .await?;
+        let album = &body["data"]["albumUnion"];
+        let title = album["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .context("Spotify getAlbum returned no album name")?
+            .to_owned();
+        let thumbs = thumbs_from_sources(&album["coverArt"]["sources"]);
+        let artists: Vec<Link> = album["artists"]["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| {
+                let name = a["profile"]["name"].as_str()?.trim().to_owned();
+                let aid = a["uri"]
+                    .as_str()
+                    .and_then(|u| u.strip_prefix("spotify:artist:"))
+                    .map(str::to_owned);
+                Some(Link { name, id: aid })
+            })
+            .collect();
+        let items = album["tracksV2"]["items"]
+            .as_array()
+            .or_else(|| album["tracks"]["items"].as_array())
+            .context("Spotify getAlbum returned no tracks")?;
+        let album_link = Some(Link { name: title.clone(), id: Some(id.to_owned()) });
+        let mut tracks = Vec::with_capacity(items.len());
+        for (idx, item) in items.iter().enumerate() {
+            let t = &item["track"];
+            let Some(tid) = t["uri"]
+                .as_str()
+                .and_then(|u| u.strip_prefix("spotify:track:"))
+                .filter(|s| s.len() == 22)
+            else {
+                continue;
+            };
+            let Some(tname) = t["name"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let track_artists: Vec<Link> = t["artists"]["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|a| {
+                    let name = a["profile"]["name"].as_str()?.trim().to_owned();
+                    let aid = a["uri"]
+                        .as_str()
+                        .and_then(|u| u.strip_prefix("spotify:artist:"))
+                        .map(str::to_owned);
+                    Some(Link { name, id: aid })
+                })
+                .collect();
+            let dur_ms = t["duration"]["totalMilliseconds"].as_u64();
+            let duration = dur_ms.filter(|&ms| ms > 0).map(|ms| ((ms + 500) / 1000) as u32);
+            let track_nr = t["trackNumber"].as_u64().map(|n| n as u16).or(Some((idx + 1) as u16));
+            tracks.push(ModelTrack {
+                id: tid.to_owned(),
+                title: tname.to_owned(),
+                artists: if track_artists.is_empty() { artists.clone() } else { track_artists },
+                album: album_link.clone(),
+                duration,
+                thumbs: thumbs.clone(),
+                track_nr,
+                plays: None,
+                music_video: false,
+            });
+        }
+        let year = album["date"]["isoString"]
+            .as_str()
+            .and_then(|s| s.get(..4))
+            .map(str::to_owned)
+            .or_else(|| album["date"]["year"].as_u64().map(|y| y.to_string()));
+        let count = tracks.len();
+        let subtitle = match year {
+            Some(y) => format!("Album • {y} • {count} songs"),
+            None => format!("Album • {count} songs"),
+        };
+        Ok(Collection {
+            id: id.to_owned(),
+            is_album: true,
+            save_id: None,
+            title,
+            subtitle,
+            artists,
+            description: None,
+            thumbs,
+            tracks,
+            set_ids: vec![None; count],
+            count: Some(count as u64),
+            owned: false,
+        })
     }
 }
 
