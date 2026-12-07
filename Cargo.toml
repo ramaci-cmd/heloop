@@ -3,7 +3,7 @@ name = "notmusic"
 version = "1.0.1"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/Langlenglung/notmusic-spotify"
+repository = "https://github.com/ramaci-cmd/heloop"
 description = "notMusic native Rust music player"
 
 [lib]
