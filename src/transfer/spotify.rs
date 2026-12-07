@@ -75,7 +75,7 @@ impl Track {
             thumbs: self
                 .art
                 .iter()
-                .map(|url| crate::model::Thumb { url: url.clone(), width: 300, height: 300 })
+                .map(|url| crate::model::Thumb { url: url.clone(), width: 640, height: 640 })
                 .collect(),
             track_nr: None,
             plays: None,
@@ -274,7 +274,15 @@ impl Client {
                     name: name.trim().to_owned(),
                     owner: p["owner"]["display_name"].as_str().unwrap_or_default().to_owned(),
                     count: p["tracks"]["total"].as_u64().or(p["items"]["total"].as_u64()).map(|c| c as usize),
-                    art: p["images"].as_array().and_then(|i| i.last()).and_then(|i| i["url"].as_str()).map(str::to_owned),
+                    art: p["images"]
+                        .as_array()
+                        .and_then(|imgs| {
+                            imgs.iter()
+                                .max_by_key(|i| i["width"].as_u64().unwrap_or(0))
+                                .or_else(|| imgs.first())
+                        })
+                        .and_then(|i| i["url"].as_str())
+                        .map(str::to_owned),
                 });
             }
             url = page["next"].as_str().map(str::to_owned);
@@ -421,13 +429,23 @@ fn library_entry(item: &Value) -> Option<Entry> {
     }
 }
 
-/// The smallest image at least 60 px wide (Spotify lists 64, 300 and 640).
+/// The highest-resolution image (Spotify lists 64, 300 and 640).
 fn art(sources: &Value) -> Option<String> {
     let list = sources.as_array()?;
-    let width = |s: &Value| s["width"].as_u64().unwrap_or(0);
+    let inferred_width = |s: &Value| -> u64 {
+        if let Some(w) = s["width"].as_u64().or_else(|| s["maxWidth"].as_u64()).filter(|&w| w > 0) {
+            return w;
+        }
+        let url = s["url"].as_str().unwrap_or_default();
+        if let Some(rest) = url.split("mosaic.scdn.co/").nth(1)
+            && let Some(px) = rest.split('/').next().and_then(|seg| seg.parse::<u64>().ok())
+        {
+            return px;
+        }
+        0
+    };
     list.iter()
-        .filter(|s| width(s) >= 60)
-        .min_by_key(|s| width(s))
+        .max_by_key(|s| inferred_width(s))
         .or_else(|| list.first())
         .and_then(|s| s["url"].as_str())
         .map(str::to_owned)
@@ -709,6 +727,23 @@ mod tests {
     fn id_maps() {
         let js = r#"x={1:"a",2:"b"};y={1:"0123abcd",2:"deadbeef"};"#;
         assert_eq!(chunk_urls(js), vec![format!("{CDN}a.0123abcd.js"), format!("{CDN}b.deadbeef.js")]);
+    }
+
+    #[test]
+    fn art_picks_highest_resolution_including_mosaic_urls() {
+        let sources = serde_json::json!([
+            {"url": "https://i.scdn.co/image/small", "width": 64, "height": 64},
+            {"url": "https://i.scdn.co/image/large", "width": 640, "height": 640},
+            {"url": "https://i.scdn.co/image/med", "width": 300, "height": 300}
+        ]);
+        assert_eq!(art(&sources).as_deref(), Some("https://i.scdn.co/image/large"));
+
+        let mosaic = serde_json::json!([
+            {"url": "https://mosaic.scdn.co/60/abc", "width": null, "height": null},
+            {"url": "https://mosaic.scdn.co/640/abc", "width": null, "height": null},
+            {"url": "https://mosaic.scdn.co/300/abc", "width": null, "height": null}
+        ]);
+        assert_eq!(art(&mosaic).as_deref(), Some("https://mosaic.scdn.co/640/abc"));
     }
 
     /// Live: reads a public playlist anonymously (`cargo test -- --ignored spotify_live`).

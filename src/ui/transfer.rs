@@ -64,7 +64,7 @@ enum Tab {
 }
 
 fn spotify_thumbs(art: &Option<String>) -> Vec<Thumb> {
-    art.iter().map(|u| Thumb { url: u.clone(), width: 64, height: 64 }).collect()
+    art.iter().map(|u| Thumb { url: u.clone(), width: 640, height: 640 }).collect()
 }
 
 /// The Spotify logo: a green rounded square with its three arcs.

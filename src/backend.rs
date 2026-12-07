@@ -783,7 +783,7 @@ impl Backend {
                             thumbs: entry
                                 .art
                                 .into_iter()
-                                .map(|url| crate::model::Thumb { url, width: 300, height: 300 })
+                                .map(|url| crate::model::Thumb { url, width: 640, height: 640 })
                                 .collect(),
                             round: false,
                             target: Target::Playlist(id),
@@ -1332,7 +1332,7 @@ impl Backend {
                                                     thumbs: entry
                                                         .art
                                                         .into_iter()
-                                                        .map(|url| crate::model::Thumb { url, width: 300, height: 300 })
+                                                        .map(|url| crate::model::Thumb { url, width: 640, height: 640 })
                                                         .collect(),
                                                     round: false,
                                                     target: Target::Playlist(id),
