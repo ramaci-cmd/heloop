@@ -557,14 +557,25 @@ impl App {
             Resp::SpotifyLoggedIn(user) => {
                 let interactive = std::mem::take(&mut self.spotify_signing_in);
                 self.spotify_logged_in = true;
-                self.on_logged_in(true, now);
-                self.account_name = Some(user.display_name.clone().unwrap_or(user.id.clone()));
-                if let Some(img) = user.images.first() {
-                    self.account_avatar = Some(img.url.clone());
-                }
+                let name = user.display_name.clone().unwrap_or_else(|| user.id.clone());
+                let avatar = user.images.first().map(|img| img.url.clone());
                 self.spotify_user = Some(user);
                 if interactive {
+                    self.on_logged_in(true, now);
+                    self.account_name = Some(name);
+                    if let Some(url) = avatar {
+                        self.account_avatar = Some(url);
+                    }
                     self.toast("Signed in to Spotify");
+                } else {
+                    self.logged_in = true;
+                    if self.account_name.is_none() && name != "Spotify User" {
+                        self.account_name = Some(name);
+                    }
+                    if self.account_avatar.is_none() {
+                        self.account_avatar = avatar;
+                    }
+                    self.request_library();
                 }
             }
             Resp::SpotifyLoggedOut => {

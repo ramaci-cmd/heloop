@@ -604,9 +604,16 @@ impl Backend {
             let sp = backend.spotify.clone();
             let sender = backend.tx.clone();
             let wake_fn = backend.wake.clone();
+            let data_dir_clone = backend.data_dir.clone();
             backend.rt.spawn(async move {
                 let mut client = sp.write().await;
-                if let Ok(user) = get_me_or_fallback(&mut client).await {
+                let res = get_me_or_fallback(&mut client).await;
+                if let Some(tokens) = client.take_refreshed_tokens()
+                    && let Ok(bytes) = serde_json::to_vec(&tokens)
+                {
+                    let _ = crate::vault::set("spotify_tokens", &data_dir_clone, &bytes);
+                }
+                if let Ok(user) = res {
                     let _ = sender.send(Resp::SpotifyLoggedIn(user));
                     wake_fn();
                 }
@@ -640,49 +647,53 @@ async fn get_me_or_fallback(
 }
 
 impl Backend {
+    async fn persist_refreshed_spotify_tokens(&self) {
+        if let Ok(mut client) = self.spotify.try_write()
+            && let Some(tokens) = client.take_refreshed_tokens()
+            && let Ok(bytes) = serde_json::to_vec(&tokens)
+        {
+            let _ = crate::vault::set("spotify_tokens", &self.data_dir, &bytes);
+        }
+    }
+
     async fn spotify_home_shelves(&self) -> Vec<crate::model::Shelf> {
         let mut client = self.spotify.write().await;
         let mut shelves = Vec::new();
-        let top_tracks = if client.has_scope("user-top-read") {
-            client.get_top_tracks(10).await.ok().map(|top| top.items).unwrap_or_default()
+        let top_tracks: Vec<Track> = if client.has_scope("user-top-read") {
+            client
+                .get_top_tracks(12)
+                .await
+                .ok()
+                .map(|top| top.items.into_iter().map(|t| t.to_track()).collect())
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
-        let (picks, title, strapline): (Vec<Track>, &str, &str) = if let Some(track) = top_tracks.into_iter().next() {
-            (vec![track.to_track()], "Your Spotify Top Track", "BASED ON YOUR LISTENING HISTORY")
+        let (picks, title, strapline): (Vec<Track>, &str, &str) = if !top_tracks.is_empty() {
+            (top_tracks, "Your Spotify Top Tracks", "BASED ON YOUR SPOTIFY LISTENING")
         } else {
-            let saved = client.get_saved_tracks(1, 0).await
+            let saved = client
+                .get_saved_tracks(12, 0)
+                .await
                 .map(|saved| saved.items.into_iter().map(|item| item.track.to_track()).collect())
                 .unwrap_or_default();
             (saved, "From your Spotify Liked Songs", "YOUR SPOTIFY LIBRARY")
         };
         if !picks.is_empty() {
+            let rows = picks.len().clamp(1, 4);
             shelves.push(crate::model::Shelf {
                 title: title.to_string(),
                 strapline: Some(strapline.to_string()),
                 strap_thumb: None,
-                kind: crate::model::ShelfKind::Songs { tracks: picks.into_iter().take(1).collect(), rows: 1 },
+                kind: crate::model::ShelfKind::Songs { tracks: picks, rows },
             });
         }
         if let Ok(playlists) = client.get_user_playlists(12, 0).await {
             let cards: Vec<Card> = playlists.items.into_iter().map(|pl| pl.to_card()).collect();
             if !cards.is_empty() {
                 shelves.push(crate::model::Shelf {
-                    title: "Your Playlists".to_string(),
-                    strapline: Some("SPOTIFY PLAYLISTS".to_string()),
-                    strap_thumb: None,
-                    kind: crate::model::ShelfKind::Cards(cards),
-                });
-            }
-        }
-        if let Ok(search_res) = client.search("tag:new", &["album"], 10, 0).await
-            && let Some(albums) = search_res.albums
-        {
-            let cards: Vec<Card> = albums.items.into_iter().map(|a| a.to_card()).collect();
-            if !cards.is_empty() {
-                shelves.push(crate::model::Shelf {
-                    title: "New Releases".to_string(),
-                    strapline: Some("DISCOVER ON SPOTIFY".to_string()),
+                    title: "Your Spotify Playlists".to_string(),
+                    strapline: Some("SPOTIFY LIBRARY".to_string()),
                     strap_thumb: None,
                     kind: crate::model::ShelfKind::Cards(cards),
                 });
@@ -1001,11 +1012,19 @@ impl Backend {
                 Req::Playlist { id, load, stream } => {
                     let spotify_logged_in = self.spotify.read().await.is_logged_in();
                     if spotify_logged_in && (id == "LM" || id == "liked") {
-                        let mut client = self.spotify.write().await;
-                        match client.get_all_saved_tracks().await {
-                            Ok((items, total)) => {
-                                let tracks: Vec<Track> = items.into_iter().map(|item| item.track.to_track()).collect();
+                        let sp_res = {
+                            let mut client = self.spotify.write().await;
+                            client.get_saved_tracks(50, 0).await
+                        };
+                        match sp_res {
+                            Ok(page) => {
+                                let sp_tracks: Vec<Track> = page.items.into_iter().map(|item| item.track.to_track()).collect();
+                                let mut tracks = sp_tracks;
+                                if id == "LM" && me && let Ok(ytm_lm) = ytm::playlist(api, &id, me, None).await {
+                                    tracks = merge_tracks(tracks, ytm_lm.tracks);
+                                }
                                 let count = tracks.len();
+                                let total = (page.total as usize).max(count) as u64;
                                 let c = Collection {
                                     id: id.clone(),
                                     is_album: false,
@@ -1065,21 +1084,40 @@ impl Backend {
                 Req::Library => {
                     let spotify_logged_in = self.spotify.read().await.is_logged_in();
                     if spotify_logged_in {
-                        let mut client = self.spotify.write().await;
-                        let (playlists, playlists_failed) = match client.get_all_user_playlists().await {
-                            Ok(items) => (items.into_iter().map(|pl| pl.to_card()).collect(), false),
+                        let sp_fut = async {
+                            let mut client = self.spotify.write().await;
+                            let pl = client.get_user_playlists(50, 0).await;
+                            let al = client.get_saved_albums(50, 0).await;
+                            (pl, al)
+                        };
+                        let ytm_fut = async {
+                            if me { self.library().await.ok() } else { None }
+                        };
+                        let ((sp_pl, sp_al), ytm_lib) = tokio::join!(sp_fut, ytm_fut);
+                        let (mut playlists, mut playlists_failed) = match sp_pl {
+                            Ok(page) => (page.items.into_iter().map(|pl| pl.to_card()).collect(), false),
                             Err(e) => {
                                 log::warn!("Spotify library playlists failed: {e}");
                                 (Vec::new(), true)
                             }
                         };
-                        let (albums, albums_failed) = match client.get_all_saved_albums().await {
-                            Ok(items) => (items.into_iter().map(|a| a.album.to_card()).collect(), false),
+                        let (mut albums, mut albums_failed) = match sp_al {
+                            Ok(page) => (page.items.into_iter().map(|a| a.album.to_card()).collect(), false),
                             Err(e) => {
                                 log::warn!("Spotify library albums failed: {e}");
                                 (Vec::new(), true)
                             }
                         };
+                        if let Some(Resp::Library(ytm)) = ytm_lib {
+                            if !ytm.playlists.is_empty() || !ytm.playlists_failed {
+                                playlists = merge_cards(playlists, ytm.playlists);
+                                playlists_failed &= ytm.playlists_failed;
+                            }
+                            if !ytm.albums.is_empty() || !ytm.albums_failed {
+                                albums = merge_cards(albums, ytm.albums);
+                                albums_failed &= ytm.albums_failed;
+                            }
+                        }
                         Resp::Library(Library {
                             playlists,
                             albums,
@@ -1208,33 +1246,50 @@ impl Backend {
                 }
                 Req::Play { video_id, generation, at, report, song_of, song, track } => {
                     if is_spotify_id(&video_id) {
-                        if !self.spotify.read().await.is_logged_in() {
-                            return Ok(Some(Resp::PlayError {
-                                generation,
-                                msg: "Sign in to Spotify to play Spotify tracks".to_owned(),
-                            }));
+                        if self.spotify.read().await.is_logged_in() {
+                            let mut client = self.spotify.write().await;
+                            let uri = if video_id.starts_with("spotify:track:") {
+                                video_id.clone()
+                            } else {
+                                format!("spotify:track:{video_id}")
+                            };
+                            let pos_ms = if at.as_millis() > 0 { Some(at.as_millis() as u64) } else { None };
+                            match client.play(None, Some(&[uri]), pos_ms).await {
+                                Ok(()) => {
+                                    self.spotify_remote.store(true, Ordering::Relaxed);
+                                    self.clear_standby();
+                                    return Ok(None);
+                                }
+                                Err(e) => {
+                                    log::info!("Spotify Connect unavailable ({e}); matching local audio stream via title/artist");
+                                }
+                            }
                         }
-                        let mut client = self.spotify.write().await;
-                        let uri = if video_id.starts_with("spotify:track:") {
-                            video_id.clone()
-                        } else {
-                            format!("spotify:track:{video_id}")
-                        };
-                        let pos_ms = if at.as_millis() > 0 { Some(at.as_millis() as u64) } else { None };
-                        return match client.play(None, Some(&[uri]), pos_ms).await {
-                            Ok(()) => {
-                                self.spotify_remote.store(true, Ordering::Relaxed);
-                                self.clear_standby();
-                                Ok(None)
-                            }
-                            Err(e) => {
-                                self.spotify_remote.store(false, Ordering::Relaxed);
-                                Ok(Some(Resp::PlayError {
+                        self.spotify_remote.store(false, Ordering::Relaxed);
+                        if let Some(ref sp_track) = track {
+                            let query = format!("{} {}", sp_track.title, sp_track.artist_line());
+                            if let Ok(hits) = ytm::search_songs(api, query.trim(), me).await
+                                && let Some(matched) = hits.into_iter().next()
+                            {
+                                let _ = self.tx.send(Resp::PlayingAs {
                                     generation,
-                                    msg: format!("Spotify playback failed: {e}"),
-                                }))
+                                    listed: video_id.clone(),
+                                    song: Some(matched.clone()),
+                                });
+                                (self.wake)();
+                                return match self
+                                    .start_playback(&video_id, None, Some(matched), Some(sp_track), generation, at, report)
+                                    .await
+                                {
+                                    Ok(()) => Ok(None),
+                                    Err(e) => Ok(Some(Resp::PlayError { generation, msg: format!("{e:#}") })),
+                                };
                             }
-                        };
+                        }
+                        return Ok(Some(Resp::PlayError {
+                            generation,
+                            msg: "Couldn't find an audio stream or active Spotify Connect device for this track".to_owned(),
+                        }));
                     }
                     self.spotify_remote.store(false, Ordering::Relaxed);
                     match self.start_playback(&video_id, song_of.as_ref(), song, track.as_ref(), generation, at, report).await {
@@ -1452,6 +1507,7 @@ impl Backend {
             }))
         }
         .await;
+        self.persist_refreshed_spotify_tokens().await;
         res.unwrap_or_else(|e| {
             log::warn!("{what} failed: {e:#}");
             (!quiet).then(|| Resp::Error(format!("{what} failed: {e}")))

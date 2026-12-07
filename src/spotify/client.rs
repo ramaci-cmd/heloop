@@ -47,6 +47,8 @@ pub struct SpotifyClient {
     http: Client,
     client_id: String,
     tokens: Option<AuthTokens>,
+    refreshed: bool,
+    rate_limited_until: Option<std::time::Instant>,
     base_url: String,
 }
 
@@ -59,6 +61,8 @@ impl SpotifyClient {
                 .unwrap_or_default(),
             client_id,
             tokens,
+            refreshed: false,
+            rate_limited_until: None,
             base_url: SPOTIFY_API_BASE.to_string(),
         }
     }
@@ -71,6 +75,17 @@ impl SpotifyClient {
 
     pub fn set_tokens(&mut self, tokens: Option<AuthTokens>) {
         self.tokens = tokens;
+        self.refreshed = false;
+        self.rate_limited_until = None;
+    }
+
+    pub fn take_refreshed_tokens(&mut self) -> Option<AuthTokens> {
+        if self.refreshed {
+            self.refreshed = false;
+            self.tokens.clone()
+        } else {
+            None
+        }
     }
 
     pub fn set_client_id(&mut self, client_id: String) {
@@ -99,6 +114,7 @@ impl SpotifyClient {
                 Ok(new_tokens) => {
                     log::info!("Spotify access token refreshed successfully");
                     *tokens = new_tokens;
+                    self.refreshed = true;
                 }
                 Err(e) => {
                     log::error!("Failed to refresh Spotify access token: {e}");
@@ -120,6 +136,14 @@ impl SpotifyClient {
 
         let mut retried = false;
         loop {
+            if let Some(until) = self.rate_limited_until {
+                let now = std::time::Instant::now();
+                if until > now {
+                    tokio::time::sleep(until - now).await;
+                }
+                self.rate_limited_until = None;
+            }
+
             let mut rb = self.http.request(method.clone(), &url)
                 .bearer_auth(&token)
                 .header("Accept", "application/json");
@@ -140,10 +164,14 @@ impl SpotifyClient {
                     .get("Retry-After")
                     .and_then(|h| h.to_str().ok())
                     .and_then(|s| s.parse::<u64>().ok())
-                    .unwrap_or(2);
-                if !retried && retry_after <= 5 {
+                    .unwrap_or(2)
+                    .max(1);
+                self.rate_limited_until = Some(
+                    std::time::Instant::now() + std::time::Duration::from_secs(retry_after.min(60)),
+                );
+                if !retried && retry_after <= 30 {
                     retried = true;
-                    tokio::time::sleep(std::time::Duration::from_secs(retry_after.max(1))).await;
+                    log::info!("Spotify rate-limited (HTTP 429); waiting {retry_after}s before retrying {path}");
                     continue;
                 }
                 return Err(SpotifyApiError::RateLimited { retry_after_secs: retry_after });
