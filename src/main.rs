@@ -126,8 +126,8 @@ fn main() -> eframe::Result {
     let size = if mobile { [412.0, 840.0] } else { DEFAULT_SIZE };
     let min_size = if mobile { [320.0, 480.0] } else { MIN_SIZE };
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("notMusic")
-        .with_app_id("notmusic")
+        .with_title("heloop")
+        .with_app_id("heloop")
         .with_maximized(false)
         .with_inner_size(size)
         .with_min_inner_size(min_size)
@@ -159,7 +159,7 @@ fn main() -> eframe::Result {
     };
 
     let run = eframe::run_native(
-        "notMusic",
+        "heloop",
         options,
         Box::new(|cc| {
             let ctx = cc.egui_ctx.clone();

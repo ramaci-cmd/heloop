@@ -2521,6 +2521,61 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "heloop"
+version = "1.0.1"
+dependencies = [
+ "android_logger",
+ "anyhow",
+ "base64 0.22.1",
+ "bytes",
+ "crossbeam-channel",
+ "directories",
+ "discord-rich-presence",
+ "eframe",
+ "egui",
+ "egui_extras",
+ "env_logger",
+ "filmcraft-ac3",
+ "futures-util",
+ "gtk",
+ "hmac",
+ "image",
+ "jni 0.21.1",
+ "keyring",
+ "libc",
+ "localzone",
+ "log",
+ "md-5",
+ "memmap2",
+ "mp4ameta",
+ "raw-window-handle",
+ "reqwest",
+ "rfd",
+ "rodio",
+ "roxmltree",
+ "rusty-opus",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2",
+ "skrifa",
+ "souvlaki",
+ "symphonia",
+ "tao",
+ "tokio",
+ "tokio-tungstenite",
+ "tray-icon",
+ "unicode-bidi",
+ "unicode-normalization",
+ "url",
+ "wgpu",
+ "windows 0.62.2",
+ "winit",
+ "winresource",
+ "wry",
+]
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3451,61 +3506,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df9761775871bdef83bee530e60050f7e54b1105350d6884eb0fb4f46c2f9405"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "notmusic"
-version = "1.0.0"
-dependencies = [
- "android_logger",
- "anyhow",
- "base64 0.22.1",
- "bytes",
- "crossbeam-channel",
- "directories",
- "discord-rich-presence",
- "eframe",
- "egui",
- "egui_extras",
- "env_logger",
- "filmcraft-ac3",
- "futures-util",
- "gtk",
- "hmac",
- "image",
- "jni 0.21.1",
- "keyring",
- "libc",
- "localzone",
- "log",
- "md-5",
- "memmap2",
- "mp4ameta",
- "raw-window-handle",
- "reqwest",
- "rfd",
- "rodio",
- "roxmltree",
- "rusty-opus",
- "serde",
- "serde_json",
- "sha1 0.10.7",
- "sha2",
- "skrifa",
- "souvlaki",
- "symphonia",
- "tao",
- "tokio",
- "tokio-tungstenite",
- "tray-icon",
- "unicode-bidi",
- "unicode-normalization",
- "url",
- "wgpu",
- "windows 0.62.2",
- "winit",
- "winresource",
- "wry",
 ]
 
 [[package]]

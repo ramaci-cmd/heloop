@@ -1,17 +1,18 @@
 [package]
-name = "notmusic"
+name = "heloop"
 version = "1.0.1"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/ramaci-cmd/heloop"
-description = "notMusic native Rust music player"
+description = "heloop native Rust music player"
 
 [lib]
+name = "notmusic"
 crate-type = ["rlib"]
 path = "src/lib.rs"
 
 [[bin]]
-name = "notmusic"
+name = "heloop"
 path = "src/main.rs"
 
 [[bin]]
@@ -20,7 +21,7 @@ path = "src/bin/hires_addon.rs"
 
 [package.metadata.android]
 package = "com.notmusic.app"
-apk_name = "notMusic"
+apk_name = "heloop"
 
 [package.metadata.android.signing.release]
 path = "C:/Users/Elang/.android/debug.keystore"
@@ -33,7 +34,7 @@ min_sdk_version = 26
 target_sdk_version = 33
 
 [package.metadata.android.application]
-label = "notMusic"
+label = "heloop"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"

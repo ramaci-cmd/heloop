@@ -39,7 +39,7 @@ public class MediaPlaybackService extends Service {
     private AudioFocusRequest mFocusRequest;
 
     private boolean mIsPlaying = false;
-    private String mCurrentTitle = "notMusic";
+    private String mCurrentTitle = "heloop";
     private String mCurrentArtist = "Ready";
     private String mCurrentAlbum = "";
     private long mDurationSecs = 0;
@@ -99,7 +99,7 @@ public class MediaPlaybackService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
-                "notMusic Playback",
+                "heloop Playback",
                 NotificationManager.IMPORTANCE_LOW
             );
             channel.setDescription("Background audio playback controls and track information");
@@ -234,7 +234,7 @@ public class MediaPlaybackService extends Service {
     }
 
     public void setMetadata(String title, String artist, String album, String coverUrl, long durationSecs) {
-        mCurrentTitle = (title != null && !title.isEmpty()) ? title : "notMusic";
+        mCurrentTitle = (title != null && !title.isEmpty()) ? title : "heloop";
         mCurrentArtist = (artist != null) ? artist : "";
         mCurrentAlbum = (album != null) ? album : "";
         mDurationSecs = durationSecs;
