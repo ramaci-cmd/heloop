@@ -38,7 +38,7 @@ struct State {
 static STATE: LazyLock<RwLock<State>> =
     LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder() }));
 
-/// Music\notMusic on desktop, or `<data_dir>/downloads` on Android (writable app storage).
+/// Music\heloop on desktop, or `<data_dir>/downloads` on Android (writable app storage).
 pub fn default_folder() -> PathBuf {
     #[cfg(target_os = "android")]
     {
@@ -49,7 +49,7 @@ pub fn default_folder() -> PathBuf {
         let base = directories::UserDirs::new()
             .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
             .unwrap_or_else(|| PathBuf::from("."));
-        base.join("notMusic")
+        base.join("heloop")
     }
 }
 
@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn downloads_normal_empty_invalid_and_large() {
-        let dir = std::env::temp_dir().join(format!("notmusic_dl_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("heloop_dl_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 

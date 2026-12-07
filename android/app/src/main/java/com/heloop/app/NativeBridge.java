@@ -1,4 +1,4 @@
-package com.notmusic.app;
+package com.heloop.app;
 
 import android.content.Context;
 import android.content.Intent;
@@ -6,13 +6,13 @@ import android.os.Build;
 import android.util.Log;
 
 public final class NativeBridge {
-    private static final String TAG = "notMusic:Bridge";
+    private static final String TAG = "heloop:Bridge";
 
     static {
         try {
-            System.loadLibrary("notmusic");
+            System.loadLibrary("heloop");
         } catch (Throwable t) {
-            Log.w(TAG, "libnotmusic.so load deferred or already loaded: " + t.getMessage());
+            Log.w(TAG, "libheloop.so load deferred or already loaded: " + t.getMessage());
         }
     }
 

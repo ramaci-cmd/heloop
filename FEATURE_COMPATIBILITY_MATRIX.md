@@ -1,7 +1,7 @@
-# FEATURE COMPATIBILITY MATRIX: notMusic Spotify Edition
+# FEATURE COMPATIBILITY MATRIX: heloop Spotify Edition
 **Date:** 15 November 2026  
 **Document Status:** Baseline Document (Phase 0)  
-**Target Specification:** `notMusic_Spotify_PRD_v2.md`  
+**Target Specification:** `heloop_Spotify_PRD_v2.md`  
 
 ---
 
@@ -17,7 +17,7 @@
 
 ## 2. Core Functional Requirements Matrix (FR-01 s/d FR-14)
 
-| Feature ID | Feature Name | Priority | Original notMusic Implementation | New Spotify-First Implementation | Status |
+| Feature ID | Feature Name | Priority | Original heloop Implementation | New Spotify-First Implementation | Status |
 | :---: | :--- | :---: | :--- | :--- | :---: |
 | **FR-01** | **Spotify OAuth Authentication** | **P0** | Google OAuth WebView (`src/login.rs` & `LoginActivity.java`) | OAuth 2.0 Authorization Code with PKCE via browser/Custom Tabs. Zero client secret in binary. Secure token refresh. | `[IN PROGRESS]` |
 | **FR-02** | **Spotify Catalog Search** | **P0** | YouTube Music InnerTube search (`src/innertube.rs`, `src/ytm.rs`) | Spotify Web API Search (`/v1/search`) untuk tracks, artists, albums, playlists dengan debounce input & atribusi resmi. | `[IN PROGRESS]` |
@@ -36,7 +36,7 @@
 
 ---
 
-## 3. Detailed Fate of Existing notMusic Features
+## 3. Detailed Fate of Existing heloop Features
 
 | Legacy Feature | Original Mechanism | Decision & Technical Rationale |
 | :--- | :--- | :--- |

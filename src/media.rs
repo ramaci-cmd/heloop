@@ -71,7 +71,7 @@ pub(crate) fn get_bridge_class(env: &mut jni::JNIEnv) -> Result<&'static jni::ob
 
     let gref: jni::objects::GlobalRef = (|| -> Result<jni::objects::GlobalRef, jni::errors::Error> {
         // 1. Direct class lookup (succeeds if context ClassLoader is app loader)
-        if let Ok(cls) = env.find_class("com/notmusic/app/NativeBridge") {
+        if let Ok(cls) = env.find_class("com/heloop/app/NativeBridge") {
             return env.new_global_ref(cls);
         }
         if env.exception_check().unwrap_or(false) {
@@ -92,7 +92,7 @@ pub(crate) fn get_bridge_class(env: &mut jni::JNIEnv) -> Result<&'static jni::ob
             &[],
         )?.l()?;
 
-        let class_name = env.new_string("com.notmusic.app.NativeBridge")?;
+        let class_name = env.new_string("com.heloop.app.NativeBridge")?;
         let cls_obj = env.call_method(
             &class_loader,
             "loadClass",
@@ -204,7 +204,7 @@ pub fn start_android_spotify_auth(auth_url: &str) {
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_notmusic_app_NativeBridge_onMediaCommand(
+pub extern "system" fn Java_com_heloop_app_NativeBridge_onMediaCommand(
     _env: jni::JNIEnv,
     _class: jni::objects::JClass,
     command_id: jni::sys::jint,
@@ -226,7 +226,7 @@ pub extern "system" fn Java_com_notmusic_app_NativeBridge_onMediaCommand(
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_notmusic_app_NativeBridge_onSeekTo(
+pub extern "system" fn Java_com_heloop_app_NativeBridge_onSeekTo(
     _env: jni::JNIEnv,
     _class: jni::objects::JClass,
     _pos_ms: jni::sys::jlong,
@@ -236,7 +236,7 @@ pub extern "system" fn Java_com_notmusic_app_NativeBridge_onSeekTo(
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_notmusic_app_NativeBridge_onSignInResult(
+pub extern "system" fn Java_com_heloop_app_NativeBridge_onSignInResult(
     mut env: jni::JNIEnv,
     _class: jni::objects::JClass,
     success: jni::sys::jboolean,
@@ -252,7 +252,7 @@ pub extern "system" fn Java_com_notmusic_app_NativeBridge_onSignInResult(
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_notmusic_app_NativeBridge_onAuthCallback(
+pub extern "system" fn Java_com_heloop_app_NativeBridge_onAuthCallback(
     mut env: jni::JNIEnv,
     _class: jni::objects::JClass,
     code: jni::objects::JString,
@@ -302,7 +302,7 @@ impl Media {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Option<Self> {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
-        let config = PlatformConfig { display_name: "notMusic", dbus_name: "notmusic", hwnd };
+        let config = PlatformConfig { display_name: "heloop", dbus_name: "heloop", hwnd };
         let mut controls = MediaControls::new(config)
             .map_err(|e| log::warn!("media controls unavailable: {e:?}"))
             .ok()?;

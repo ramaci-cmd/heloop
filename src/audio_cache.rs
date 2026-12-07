@@ -362,7 +362,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let p = std::env::current_dir().unwrap().join(format!(".notmusic_audio_cache_test_{name}_{}", std::process::id()));
+        let p = std::env::current_dir().unwrap().join(format!(".heloop_audio_cache_test_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         p
     }

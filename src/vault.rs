@@ -15,9 +15,9 @@ const SERVICE: &str = "ytm-rs";
 /// default one (`YTM_DATA_DIR` dev profiles, tests), so those never share or touch
 /// the real sign-ins.
 fn key(name: &str, data_dir: &Path) -> String {
-    let notmusic_dir = directories::ProjectDirs::from("", "", "NotMusic").map(|d| d.data_dir().to_path_buf());
+    let heloop_dir = directories::ProjectDirs::from("", "", "Heloop").map(|d| d.data_dir().to_path_buf());
     let ytm_dir = directories::ProjectDirs::from("", "", "ytm-rs").map(|d| d.data_dir().to_path_buf());
-    if notmusic_dir.as_deref() == Some(data_dir) || ytm_dir.as_deref() == Some(data_dir) {
+    if heloop_dir.as_deref() == Some(data_dir) || ytm_dir.as_deref() == Some(data_dir) {
         name.to_owned()
     } else {
         format!("{name} ({})", data_dir.display())

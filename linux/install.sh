@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install notmusic for this user: the app in ~/.local/lib/notmusic, a `notmusic` command in
+# Install heloop for this user: the app in ~/.local/lib/heloop, a `heloop` command in
 # ~/.local/bin, and a menu entry with its icon. Installed this way, the app updates
 # itself. Libraries it needs that are missing get installed with the system's package
 # manager (that step asks for your password).
@@ -9,10 +9,10 @@
 set -e
 
 data=${XDG_DATA_HOME:-$HOME/.local/share}
-lib=$HOME/.local/lib/notmusic
+lib=$HOME/.local/lib/heloop
 bin=$HOME/.local/bin
-desktop=$data/applications/notmusic.desktop
-icon=$data/icons/hicolor/256x256/apps/notmusic.png
+desktop=$data/applications/heloop.desktop
+icon=$data/icons/hicolor/256x256/apps/heloop.png
 
 refresh() {
     update-desktop-database -q "$data/applications" 2>/dev/null || true
@@ -22,39 +22,39 @@ refresh() {
 if [ "$1" = "--uninstall" ]; then
     rm -rf "$lib"
     rm -f "$desktop" "$icon"
-    [ -L "$bin/notmusic" ] && rm -f "$bin/notmusic"
+    [ -L "$bin/heloop" ] && rm -f "$bin/heloop"
     refresh
-    echo "notmusic is uninstalled. Settings are still in $data/NotMusic, and sign-ins in your keyring."
+    echo "heloop is uninstalled. Settings are still in $data/Heloop, and sign-ins in your keyring."
     exit 0
 fi
 
 # The files to install: beside this script, or (run from the web) the latest release.
 here=$(cd "$(dirname "$0")" && pwd)
-[ -f "$here/notmusic" ] || { echo "Run install.sh from the extracted download."; exit 1; }
+[ -f "$here/heloop" ] || { echo "Run install.sh from the extracted download."; exit 1; }
 
 mkdir -p "$lib" "$bin" "$data/applications" "$(dirname "$icon")"
 # Put the new binary next to the old one and rename it over, so a copy that's
 # running keeps going.
-cp "$here/notmusic" "$lib/notmusic.new"
-chmod 755 "$lib/notmusic.new"
-mv -f "$lib/notmusic.new" "$lib/notmusic"
+cp "$here/heloop" "$lib/heloop.new"
+chmod 755 "$lib/heloop.new"
+mv -f "$lib/heloop.new" "$lib/heloop"
 cp "$here/install.sh" "$lib/install.sh"
 chmod 755 "$lib/install.sh"
-echo "Installed by install.sh. This file lets notmusic update itself." > "$lib/install.txt"
-ln -sf "$lib/notmusic" "$bin/notmusic"
-sed "s|^Exec=.*|Exec=$lib/notmusic|" "$here/notmusic.desktop" > "$desktop"
-cp "$here/notmusic.png" "$icon"
+echo "Installed by install.sh. This file lets heloop update itself." > "$lib/install.txt"
+ln -sf "$lib/heloop" "$bin/heloop"
+sed "s|^Exec=.*|Exec=$lib/heloop|" "$here/heloop.desktop" > "$desktop"
+cp "$here/heloop.png" "$icon"
 refresh
 
 # Libraries: WebKitGTK (sign-in, lyrics), GTK, the tray's appindicator and ALSA.
-missing=$(ldd "$lib/notmusic" 2>/dev/null | awk '/not found/ { print $1 }' | tr '\n' ' ')
+missing=$(ldd "$lib/heloop" 2>/dev/null | awk '/not found/ { print $1 }' | tr '\n' ' ')
 # (Loaded at run time, so ldd doesn't list it. ldconfig is in /sbin, off a user's PATH on Debian.)
 ldconfig=$(command -v ldconfig || echo /sbin/ldconfig)
 appindicator=$("$ldconfig" -p 2>/dev/null | grep -c 'libayatana-appindicator3\|libappindicator3' || true)
 if [ -n "$missing" ] || [ "$appindicator" = 0 ]; then
     sudo=""
     [ "$(id -u)" = 0 ] || sudo=sudo
-    echo "Installing the libraries notmusic needs${missing:+ ($missing)}"
+    echo "Installing the libraries heloop needs${missing:+ ($missing)}"
     if command -v apt-get >/dev/null; then
         $sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 libasound2
     elif command -v dnf >/dev/null; then
@@ -68,5 +68,5 @@ if [ -n "$missing" ] || [ "$appindicator" = 0 ]; then
     fi
 fi
 
-echo "notmusic is installed. Open NotMusic from your app menu, or run notmusic."
+echo "heloop is installed. Open Heloop from your app menu, or run heloop."
 echo "To uninstall: $lib/install.sh --uninstall"

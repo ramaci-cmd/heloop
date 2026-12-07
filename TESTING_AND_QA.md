@@ -1,10 +1,10 @@
-# notMusic: Spotify Edition — Testing, Verification & QA Specification
+# heloop: Spotify Edition — Testing, Verification & QA Specification
 
 ## 1. Automated Test Suites & Baseline Coverage
 
 All tests are verified under standard Rust unit test suites via:
 ```bash
-cargo test --lib --manifest-path NotMusic/Cargo.toml
+cargo test --lib --manifest-path Heloop/Cargo.toml
 ```
 
 ### 1.1 Verification Results (Latest Execution)
@@ -32,7 +32,7 @@ cargo test --lib --manifest-path NotMusic/Cargo.toml
 1. **Authentication Flow:**
    - Launch app -> Settings -> Account -> Connect Spotify.
    - Verify Custom Tabs launch accounts.spotify.com.
-   - Authorize -> Verify redirect to `notmusic://callback` -> Verify token capture and UI toast "Signed in to Spotify".
+   - Authorize -> Verify redirect to `heloop://callback` -> Verify token capture and UI toast "Signed in to Spotify".
 2. **Audio Focus & Headphone Disconnect:**
    - Play music -> Unplug headphones -> Verify instant pause via `ACTION_AUDIO_BECOMING_NOISY`.
    - Initiate phone call -> Verify playback pauses -> End call -> Verify playback resumes cleanly.

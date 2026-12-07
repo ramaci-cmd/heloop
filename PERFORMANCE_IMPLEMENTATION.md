@@ -1,8 +1,8 @@
-# notMusic — Performance Implementation Report
+# heloop — Performance Implementation Report
 
 ## Ringkasan Implementasi
 
-Implementasi optimasi performa notMusic dan Smart Performance System diselesaikan dalam 5 patch bertahap dengan mematuhi prinsip **least new code, maximum measurable improvement** serta perlindungan ketat terhadap komponen audio non-negotiable:
+Implementasi optimasi performa heloop dan Smart Performance System diselesaikan dalam 5 patch bertahap dengan mematuhi prinsip **least new code, maximum measurable improvement** serta perlindungan ketat terhadap komponen audio non-negotiable:
 - Dedicated audio thread tetap terpisah dari UI thread.
 - Pipeline Rodio, CPAL, dan Symphonia 100% utuh tanpa manipulasi sample rate atau bit reduction.
 - Generation-based concurrency guard dan sliding-window streaming buffer tetap utuh.
@@ -55,8 +55,8 @@ Implementasi optimasi performa notMusic dan Smart Performance System diselesaika
 ### PATCH 5 — Benchmark & Regression Verification
 - **Pengujian Terverifikasi:**
   - Build Android library (`cdylib`): **BERHASIL (0 error, exit code 0)** via `apk_runner.bat check --lib --target aarch64-linux-android`.
-  - Build Android APK (`notMusic.apk`): **BERHASIL (0 error, exit code 0)** via `apk_runner.bat check`.
-  - Build Desktop binary (`notmusic.exe`): **BERHASIL (0 error, exit code 0)** via `build_check.ps1`.
+  - Build Android APK (`heloop.apk`): **BERHASIL (0 error, exit code 0)** via `apk_runner.bat check`.
+  - Build Desktop binary (`heloop.exe`): **BERHASIL (0 error, exit code 0)** via `build_check.ps1`.
   - Suite Unit Tests: **158 passed; 0 failed; 25 ignored; finished in 0.08s**.
 
 ---

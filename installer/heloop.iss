@@ -1,17 +1,17 @@
-; Inno Setup script for NotMusic.
+; Inno Setup script for Heloop.
 ; Build: cargo build --release, then
-;   iscc installer\notmusic.iss
-; Output: installer\Output\notmusic-setup-<version>.exe
+;   iscc installer\heloop.iss
+; Output: installer\Output\heloop-setup-<version>.exe
 ; The version comes from Cargo.toml by default; the release workflow stamps its own:
-;   iscc /DAppVersion="1.0.0" installer\notmusic.iss
+;   iscc /DAppVersion="1.0.0" installer\heloop.iss
 ; ARM64: cargo build --release --target aarch64-pc-windows-msvc, then
-;   iscc /DArm64 installer\notmusic.iss  ->  notmusic-setup-<version>-arm64.exe
+;   iscc /DArm64 installer\heloop.iss  ->  heloop-setup-<version>-arm64.exe
 
-#define AppName "NotMusic"
+#define AppName "Heloop"
 #ifndef AppVersion
 #define AppVersion "1.0.0"
 #endif
-#define AppExe "notmusic.exe"
+#define AppExe "heloop.exe"
 #ifdef Arm64
   #define Arch "arm64"
   #define Suffix "-arm64"
@@ -27,8 +27,8 @@ AppId={{6E0B7C4A-2D1F-4C8E-9B3A-7F5D1E2A9C40}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=fumakill4
-AppPublisherURL=https://github.com/fumakill4/NotMusic
-AppSupportURL=https://github.com/fumakill4/NotMusic/issues
+AppPublisherURL=https://github.com/fumakill4/Heloop
+AppSupportURL=https://github.com/fumakill4/Heloop/issues
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
@@ -38,7 +38,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed={#Arch}
 ArchitecturesInstallIn64BitMode={#Arch}
 MinVersion=10.0
-OutputBaseFilename=notmusic-setup-{#AppVersion}{#Suffix}
+OutputBaseFilename=heloop-setup-{#AppVersion}{#Suffix}
 Compression=lzma2/ultra
 SolidCompression=yes
 WizardStyle=modern
@@ -70,7 +70,7 @@ Root: HKA; Subkey: "Software\Classes\ytm-rs\shell\open\command"; ValueType: stri
 
 [UninstallDelete]
 ; Installers downloaded by the in-app updater.
-Type: filesandordirs; Name: "{userappdata}\NotMusic\data\updates"
+Type: filesandordirs; Name: "{userappdata}\Heloop\data\updates"
 Type: filesandordirs; Name: "{userappdata}\ytm-rs\data\updates"
 
 [Run]

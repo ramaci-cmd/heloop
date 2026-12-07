@@ -1,8 +1,8 @@
-# notMusic — Product Requirements Document (PRD)
+# heloop — Product Requirements Document (PRD)
 **Versi:** 2.0 — Spotify Edition  
 **Status:** Draft untuk implementasi  
 **Tanggal:** 15 November 2026  
-**Basis:** Dokumentasi proyek notMusic yang diberikan pengguna, dengan penyesuaian arsitektur berdasarkan dokumentasi resmi Spotify Developer.
+**Basis:** Dokumentasi proyek heloop yang diberikan pengguna, dengan penyesuaian arsitektur berdasarkan dokumentasi resmi Spotify Developer.
 
 ---
 
@@ -10,9 +10,9 @@
 
 ### 1.1 Identitas
 
-**notMusic** adalah aplikasi music companion native berbasis Rust dengan antarmuka `egui/eframe`, yang menggunakan **Spotify sebagai satu-satunya penyedia katalog dan playback musik**.
+**heloop** adalah aplikasi music companion native berbasis Rust dengan antarmuka `egui/eframe`, yang menggunakan **Spotify sebagai satu-satunya penyedia katalog dan playback musik**.
 
-notMusic berfokus pada pengalaman penggunaan yang ringan, responsif, konsisten, dan terintegrasi dengan perangkat Android. Aplikasi menyediakan antarmuka untuk menemukan musik, mengelola pustaka, melihat metadata, mengontrol pemutaran Spotify, serta mengakses fitur pendukung yang relevan.
+heloop berfokus pada pengalaman penggunaan yang ringan, responsif, konsisten, dan terintegrasi dengan perangkat Android. Aplikasi menyediakan antarmuka untuk menemukan musik, mengelola pustaka, melihat metadata, mengontrol pemutaran Spotify, serta mengakses fitur pendukung yang relevan.
 
 ### 1.2 Visi
 
@@ -30,15 +30,15 @@ Membangun aplikasi pendamping Spotify yang ringan dan nyaman digunakan di berbag
 
 ### 1.4 Pernyataan Produk
 
-notMusic bukan layanan katalog musik terpisah. Aplikasi merupakan antarmuka pendamping yang membantu pengguna berinteraksi dengan akun dan layanan Spotify melalui integrasi yang tersedia.
+heloop bukan layanan katalog musik terpisah. Aplikasi merupakan antarmuka pendamping yang membantu pengguna berinteraksi dengan akun dan layanan Spotify melalui integrasi yang tersedia.
 
-Nama, identitas visual, atribusi, tautan konten, serta pengalaman aplikasi harus mengikuti pedoman branding dan kebijakan Spotify. Produk tidak boleh menyiratkan bahwa notMusic dibuat, dimiliki, atau didukung Spotify.
+Nama, identitas visual, atribusi, tautan konten, serta pengalaman aplikasi harus mengikuti pedoman branding dan kebijakan Spotify. Produk tidak boleh menyiratkan bahwa heloop dibuat, dimiliki, atau didukung Spotify.
 
 ---
 
 ## 2. Latar Belakang dan Masalah
 
-Dokumentasi notMusic sebelumnya menjelaskan aplikasi native lintas platform yang memiliki audio engine Rust, integrasi YouTube Music, sistem lirik, Hi-Res addon, Android MediaSession, playlist, dan berbagai fitur personalisasi.
+Dokumentasi heloop sebelumnya menjelaskan aplikasi native lintas platform yang memiliki audio engine Rust, integrasi YouTube Music, sistem lirik, Hi-Res addon, Android MediaSession, playlist, dan berbagai fitur personalisasi.
 
 Arah produk berubah menjadi Spotify-only. Perubahan ini memerlukan penyesuaian karena sumber metadata dan playback tidak lagi dikelola oleh audio engine internal.
 
@@ -60,7 +60,7 @@ Masalah yang ingin diselesaikan:
 |---|---|
 | PG-01 | Mengganti YouTube Music sebagai provider tunggal dengan Spotify. |
 | PG-02 | Menjadikan Android platform utama dengan cakupan perangkat seluas mungkin. |
-| PG-03 | Mempertahankan Rust sebagai application core dan UI native notMusic. |
+| PG-03 | Mempertahankan Rust sebagai application core dan UI native heloop. |
 | PG-04 | Menyediakan pencarian, metadata, library, playlist, dan kontrol playback Spotify. |
 | PG-05 | Menyediakan pengalaman background dan kontrol sistem Android yang stabil. |
 | PG-06 | Mempertahankan fitur pendukung lama melalui desain ulang yang sesuai. |
@@ -138,7 +138,7 @@ Target berikut merupakan **target pengujian**, bukan klaim hasil yang sudah dica
 
 ### 5.3 Out of Scope untuk MVP
 
-- Audio streaming server atau katalog musik milik notMusic.
+- Audio streaming server atau katalog musik milik heloop.
 - Penyimpanan raw audio Spotify.
 - Audio decoder internal sebagai jalur playback Spotify.
 - YouTube Music, InnerTube, YouTube login, QuickJS signature solver, dan SponsorBlock.
@@ -260,7 +260,7 @@ Acceptance criteria:
 
 ### FR-07 — Android Background & System Media Integration (P0)
 
-**Deskripsi:** Integrasi notMusic dengan pengalaman media Android ketika Spotify mengelola audio playback.
+**Deskripsi:** Integrasi heloop dengan pengalaman media Android ketika Spotify mengelola audio playback.
 
 Persyaratan:
 - Gunakan lifecycle Android secara benar.
@@ -270,11 +270,11 @@ Persyaratan:
 - Uji lockscreen, notification shade, Bluetooth headset, audio focus, panggilan, dan perpindahan aplikasi.
 - Hindari membuat audio engine kedua atau foreground service duplikat yang tidak dibutuhkan.
 - Hubungkan dan putuskan App Remote sesuai lifecycle dan rekomendasi SDK.
-- Pastikan UI notMusic tidak harus terus aktif agar Spotify melanjutkan background playback.
+- Pastikan UI heloop tidak harus terus aktif agar Spotify melanjutkan background playback.
 
 Acceptance criteria:
 - Pemutaran yang dimulai melalui Spotify tetap mengikuti lifecycle Spotify.
-- notMusic tidak membuat playback ganda.
+- heloop tidak membuat playback ganda.
 - UI tidak menampilkan status usang setelah disconnect/reconnect.
 - Kontrol media sistem diuji pada perangkat fisik.
 
@@ -434,7 +434,7 @@ Hasil capability detection digunakan untuk memilih layout, strategi cache, dan j
 
 ```text
 ┌──────────────────────────────────────────┐
-│              notMusic UI                 │
+│              heloop UI                 │
 │          egui / eframe / Rust            │
 │ Home · Search · Library · Player ·       │
 │ Playlist · Settings                      │
@@ -521,7 +521,7 @@ src/
 
 android/
 └── app/src/main/
-    ├── java/com/notmusic/app/
+    ├── java/com/heloop/app/
     │   ├── MainActivity.kt
     │   ├── SpotifyAuthBridge.kt
     │   ├── SpotifyAppRemoteBridge.kt
@@ -669,7 +669,7 @@ Command acknowledgement dan playback confirmation harus menjadi dua state yang b
 
 ### 10.1 Design Philosophy
 
-Pertahankan prinsip dokumentasi notMusic sebelumnya: **Content-First Immersion & Tactile Responsiveness**.
+Pertahankan prinsip dokumentasi heloop sebelumnya: **Content-First Immersion & Tactile Responsiveness**.
 
 Arah visual:
 - Native-feeling.
@@ -978,7 +978,7 @@ Fitur hanya dianggap selesai jika:
 
 ---
 
-## 15. Migration Plan dari notMusic Lama
+## 15. Migration Plan dari heloop Lama
 
 ### Phase 0 — Repository Audit
 
@@ -1180,7 +1180,7 @@ Referensi berikut menjadi titik awal implementasi. Periksa ulang versi dan perub
 
 ## 20. Catatan Eksekusi untuk AI Coding Agent
 
-Anda bertindak sebagai **Senior Rust Engineer, Android Engineer, Software Architect, dan QA Engineer** yang bertanggung jawab memigrasikan proyek notMusic menjadi Spotify-powered Android-first application.
+Anda bertindak sebagai **Senior Rust Engineer, Android Engineer, Software Architect, dan QA Engineer** yang bertanggung jawab memigrasikan proyek heloop menjadi Spotify-powered Android-first application.
 
 Instruksi kerja:
 
@@ -1213,4 +1213,4 @@ Instruksi kerja:
 9. Android lifecycle dan physical QA.
 10. Feature reconstruction dan release readiness.
 
-**Definition of Success:** notMusic berhasil dibangun sebagai aplikasi Android-first yang menggunakan Spotify sebagai satu-satunya provider musik, mempunyai alur autentikasi dan kontrol playback yang benar, UI responsif pada beragam perangkat Android, pengelolaan data yang aman, serta dokumentasi dan hasil QA yang dapat diverifikasi.
+**Definition of Success:** heloop berhasil dibangun sebagai aplikasi Android-first yang menggunakan Spotify sebagai satu-satunya provider musik, mempunyai alur autentikasi dan kontrol playback yang benar, UI responsif pada beragam perangkat Android, pengelolaan data yang aman, serta dokumentasi dan hasil QA yang dapat diverifikasi.

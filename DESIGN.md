@@ -1,5 +1,5 @@
 # DESIGN.md
-# UI, UX & Design System Guidelines — notMusic (Spotify Edition)
+# UI, UX & Design System Guidelines — heloop (Spotify Edition)
 
 > This document defines the comprehensive visual identity, user experience,
 > design system tokens, component specifications, user flows, and implementation standards.
@@ -38,7 +38,7 @@ Visual simplification must never compromise existing features, audio playback ca
 # 2. DESIGN PHILOSOPHY
 
 ## 2.1 Design Personality: Content-First Immersion
-The visual identity of notMusic is centered around the music:
+The visual identity of heloop is centered around the music:
 1. **The Artwork is the Hero**: Surfaces adapt to album artwork palettes using dynamic color extraction, soft blur backdrops, and crisp typographic hierarchy.
 2. **Zero Distraction**: Unnecessary banner ads, algorithmic clutter, and social feeds are eliminated in favor of instant audio access.
 3. **Fluid Microinteractions**: Every tap, seekbar scrub, and transition responds with immediate, kinetic feedback.

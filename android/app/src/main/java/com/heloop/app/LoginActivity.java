@@ -1,4 +1,4 @@
-package com.notmusic.app;
+package com.heloop.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
@@ -26,7 +26,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 public class LoginActivity extends Activity {
-    private static final String TAG = "notMusic:Login";
+    private static final String TAG = "heloop:Login";
     private WebView webView;
     private ProgressBar progressBar;
     private boolean completed = false;
@@ -127,7 +127,7 @@ public class LoginActivity extends Activity {
                         }
                     });
                 }
-            }, "NotMusicDiscord");
+            }, "HeloopDiscord");
             discordPoller = new Runnable() {
                 @Override
                 public void run() {
@@ -192,7 +192,7 @@ public class LoginActivity extends Activity {
             + "var t=window.__nm_ls&&window.__nm_ls.getItem('token');"
             + "if(!t){var f=document.createElement('iframe');f.style.display='none';(document.body||document.documentElement).appendChild(f);"
             + "t=f.contentWindow&&f.contentWindow.localStorage&&f.contentWindow.localStorage.getItem('token');f.remove();}"
-            + "if(t&&window.NotMusicDiscord){window.NotMusicDiscord.onToken(t);}}catch(e){}})();";
+            + "if(t&&window.HeloopDiscord){window.HeloopDiscord.onToken(t);}}catch(e){}})();";
         webView.evaluateJavascript(js, null);
     }
 

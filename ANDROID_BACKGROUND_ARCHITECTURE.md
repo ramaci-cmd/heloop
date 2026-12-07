@@ -1,11 +1,11 @@
-# notMusic — Android Background Playback Architecture Document
+# heloop — Android Background Playback Architecture Document
 **Fase 1: Build Pipeline Audit & Packaging Architecture Design**
 
 ---
 
 ## 1. Executive Summary & Objective
 
-Tujuan dari dokumen arsitektur ini adalah merancang solusi definitif untuk mengaktifkan **Android Background Audio Playback** pada aplikasi notMusic menggunakan **Arsitektur B (Custom Android MediaPlaybackService + Bidirectional Rust JNI Bridge)**.
+Tujuan dari dokumen arsitektur ini adalah merancang solusi definitif untuk mengaktifkan **Android Background Audio Playback** pada aplikasi heloop menggunakan **Arsitektur B (Custom Android MediaPlaybackService + Bidirectional Rust JNI Bridge)**.
 
 ### Prinsip Utama & Batasan Non-Negotiable:
 1. **Rust Otoritas Tunggal Audio:** Engine audio yang ada (`rodio`, `cpal`, `symphonia`, sliding-window buffer, streaming downloader, dan generation guard) **100% tetap berada di Rust**. Tidak boleh ada audio pipeline kedua (seperti ExoPlayer atau MediaPlayer Android).
@@ -17,15 +17,15 @@ Tujuan dari dokumen arsitektur ini adalah merancang solusi definitif untuk menga
 
 ## 2. Audit Mendalam Build Pipeline & Lingkungan Eksisting
 
-Audit statis dan dinamis terhadap pipeline build notMusic saat ini menghasilkan temuan-temuan konkret sebagai berikut:
+Audit statis dan dinamis terhadap pipeline build heloop saat ini menghasilkan temuan-temuan konkret sebagai berikut:
 
 ### A. Konfigurasi `Cargo.toml` & Crate Type
-- `NotMusic/Cargo.toml` mendeklarasikan:
+- `Heloop/Cargo.toml` mendeklarasikan:
   ```toml
   [lib]
   crate-type = ["cdylib", "rlib"]
   ```
-  Ini menghasilkan file library ELF shared object: `target/aarch64-linux-android/release/libnotmusic.so` (ukuran ~26 MB).
+  Ini menghasilkan file library ELF shared object: `target/aarch64-linux-android/release/libheloop.so` (ukuran ~26 MB).
 - Pada target Android:
   ```toml
   [target.'cfg(target_os = "android")'.dependencies]
@@ -52,13 +52,13 @@ Pemeriksaan langsung pada source code crate `cargo-apk` dan `ndk-build` di regis
    ```
    `ndk-build` **tidak memiliki representasi untuk `<service>`, `<receiver>`, atau `<provider>`**. Jika `[[package.metadata.android.application.service]]` ditambahkan ke `Cargo.toml`, build akan gagal karena *unknown field deserialization error*.
 2. **Hardcoded `android:hasCode="false"`:** Secara default, `cargo-apk` menyetel `has_code = false` karena didesain murni untuk aplikasi C/Rust tanpa virtual machine (DEX).
-3. **Nol Integrasi Java/Kotlin & DEX:** `cargo-apk` hanya memanggil `aapt package` untuk mengemas manifest dan asset, lalu menambahkan `libnotmusic.so` via `aapt add`. `cargo-apk` tidak pernah memanggil `javac`, `kotlinc`, maupun `d8.bat`.
+3. **Nol Integrasi Java/Kotlin & DEX:** `cargo-apk` hanya memanggil `aapt package` untuk mengemas manifest dan asset, lalu menambahkan `libheloop.so` via `aapt add`. `cargo-apk` tidak pernah memanggil `javac`, `kotlinc`, maupun `d8.bat`.
 4. **Nol Resolusi Dependensi AAR/Maven:** `cargo-apk` tidak memiliki dependency manager untuk mengunduh atau mengekstrak pustaka AndroidX (seperti `androidx.media3:media3-session`).
-5. **Inspeksi APK Eksisting (`notMusic.apk`):**
-   Pemeriksaan isi ZIP `notMusic.apk` saat ini mengonfirmasi:
+5. **Inspeksi APK Eksisting (`heloop.apk`):**
+   Pemeriksaan isi ZIP `heloop.apk` saat ini mengonfirmasi:
    ```
    AndroidManifest.xml
-   lib/arm64-v8a/libnotmusic.so
+   lib/arm64-v8a/libheloop.so
    META-INF/...
    ```
    **Sama sekali tidak ada file `classes.dex`**.
@@ -67,26 +67,26 @@ Pemeriksaan langsung pada source code crate `cargo-apk` dan `ndk-build` di regis
 
 ## 3. Evaluasi Pilihan Arsitektur Packaging (Packaging Alternatives)
 
-Untuk menyertakan Java/Kotlin Service dan JNI Bridge bersama `libnotmusic.so`, dievaluasi dua rute implementasi:
+Untuk menyertakan Java/Kotlin Service dan JNI Bridge bersama `libheloop.so`, dievaluasi dua rute implementasi:
 
 ```mermaid
 flowchart TD
     subgraph OptionA ["Opsi A: Gradle Android Wrapper (Disarankan)"]
-        A1["Rust Cargo: Build libnotmusic.so"] --> A2["Salin ke android/app/src/main/jniLibs/arm64-v8a/"]
+        A1["Rust Cargo: Build libheloop.so"] --> A2["Salin ke android/app/src/main/jniLibs/arm64-v8a/"]
         A3["Java/Kotlin: MediaPlaybackService.java"] --> A4["Gradle 9.3.1 + AGP 9.1.1"]
         A2 --> A4
         A5["AndroidManifest.xml (NativeActivity + Service)"] --> A4
         A6["AndroidX Media3 / Platform MediaSession"] --> A4
-        A4 --> A7["notMusic.apk Lengkap (DEX + SO + Resources)"]
+        A4 --> A7["heloop.apk Lengkap (DEX + SO + Resources)"]
     end
 
     subgraph OptionB ["Opsi B: Standalone SDK CLI Pipeline (Zero-Gradle)"]
-        B1["Rust Cargo: Build libnotmusic.so"] --> B5["aapt2 link / zip add"]
+        B1["Rust Cargo: Build libheloop.so"] --> B5["aapt2 link / zip add"]
         B2["javac + android.jar: Kompilasi Service"] --> B3["d8.bat: Hasilkan classes.dex"]
         B3 --> B5
         B4["AndroidManifest.xml Kustom"] --> B5
         B5 --> B6["zipalign + apksigner"]
-        B6 --> B7["notMusic.apk CLI"]
+        B6 --> B7["heloop.apk CLI"]
     end
 ```
 
@@ -108,7 +108,7 @@ Dipilih **Opsi A (Gradle Android Wrapper)** sebagai arsitektur packaging utama, 
 Struktur direktori yang disiapkan:
 ```
 c:\Users\Elang\Documents\hiress projek\
-├── NotMusic/                     # Repositori Rust asli (tetap utuh)
+├── Heloop/                     # Repositori Rust asli (tetap utuh)
 │   ├── Cargo.toml                # Ditambahkan jni crate
 │   ├── src/
 │   │   ├── lib.rs                # NativeActivity & android_main
@@ -121,11 +121,11 @@ c:\Users\Elang\Documents\hiress projek\
         ├── build.gradle          # App build script, SDK 33/34, signing
         └── src/main/
             ├── AndroidManifest.xml # NativeActivity + MediaPlaybackService
-            ├── java/com/notmusic/app/
+            ├── java/com/heloop/app/
             │   ├── MediaPlaybackService.java
             │   └── MediaReceiver.java
             ├── jniLibs/arm64-v8a/
-            │   └── libnotmusic.so (disalin dari build target Rust)
+            │   └── libheloop.so (disalin dari build target Rust)
             └── res/              # Icon notifikasi & resources
 ```
 
@@ -166,9 +166,9 @@ sequenceDiagram
 
 ### A. Lifecycle & Foreground Service Isolation
 1. **Mencegah Eksekusi Terhenti di Background:**
-   Saat layar mati atau pengguna membuka aplikasi berat lain (Instagram/Game), Android `ActivityManager` akan memanggil `onStop()` pada `NativeActivity`. Tanpa Foreground Service, proses notMusic akan masuk ke prioritas *Cached / Background Low Priority* dan di-kill oleh *Low Memory Killer (LMK)* dalam hitungan detik hingga menit.
+   Saat layar mati atau pengguna membuka aplikasi berat lain (Instagram/Game), Android `ActivityManager` akan memanggil `onStop()` pada `NativeActivity`. Tanpa Foreground Service, proses heloop akan masuk ke prioritas *Cached / Background Low Priority* dan di-kill oleh *Low Memory Killer (LMK)* dalam hitungan detik hingga menit.
 2. **Elevasi Prioritas Proses:**
-   Dengan memanggil `startForeground(NOTIFICATION_ID, notification)` bertipe `mediaPlayback`, proses notMusic mendapatkan level prioritas `FOREGROUND_SERVICE` (OOM score 200–300), setara dengan aplikasi aktif di latar depan, sehingga thread audio CPAL/Rodio dijamin terus menerima siklus CPU.
+   Dengan memanggil `startForeground(NOTIFICATION_ID, notification)` bertipe `mediaPlayback`, proses heloop mendapatkan level prioritas `FOREGROUND_SERVICE` (OOM score 200–300), setara dengan aplikasi aktif di latar depan, sehingga thread audio CPAL/Rodio dijamin terus menerima siklus CPU.
 3. **Pembersihan Bersih (Clean Teardown):**
    Saat pemutaran dihentikan secara permanen (`Stop`) atau aplikasi ditutup penuh oleh pengguna:
    - Service memanggil `stopForeground(STOP_FOREGROUND_REMOVE)`.
@@ -182,7 +182,7 @@ sequenceDiagram
 ### A. Android ke Rust (`nativeOnMediaCommand`)
 Java memanggil method native berikut saat menerima input dari MediaSession, notifikasi, atau Bluetooth:
 ```java
-package com.notmusic.app;
+package com.heloop.app;
 
 public class NativeBridge {
     public static native void onMediaCommand(int commandId);

@@ -1,11 +1,11 @@
-# notMusic: Spotify Edition — Android Integration & Technical Specifications
+# heloop: Spotify Edition — Android Integration & Technical Specifications
 
 ## 1. Android Architecture & Platform Compliance
 
-notMusic is engineered to meet Google Play Android app standards, targeting **API Level 34 (Android 14)** with minimum compatibility reaching **API Level 26 (Android 8.0 Oreo)**.
+heloop is engineered to meet Google Play Android app standards, targeting **API Level 34 (Android 14)** with minimum compatibility reaching **API Level 26 (Android 8.0 Oreo)**.
 
 ### 1.1 Process & Threading Topology
-1. **Main Process (`com.notmusic.app`):** Runs the Android `NativeActivity` which hosts the native shared library `libnotmusic.so`.
+1. **Main Process (`com.heloop.app`):** Runs the Android `NativeActivity` which hosts the native shared library `libheloop.so`.
 2. **Audio/Media Foreground Service (`MediaPlaybackService`):** Runs within the main application process with elevated priority, holding foreground service notification privileges under `ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK`.
 3. **Rust Multi-Threaded Tokio Worker Pool:** Runs independently in native POSIX threads, completely decoupled from Android's main UI Looper, preventing any frame jank or Application Not Responding (ANR) errors.
 
@@ -16,8 +16,8 @@ notMusic is engineered to meet Google Play Android app standards, targeting **AP
 ### 2.1 Native C Exports (Rust $\to$ Java Calls)
 | Function Signature | Source File | Description |
 |---|---|---|
-| `Java_com_notmusic_app_NativeBridge_onMediaCommand` | `src/media.rs` | Dispatches hardware key and notification transport commands into the UI channel. |
-| `Java_com_notmusic_app_NativeBridge_onAuthCallback` | `src/media.rs` | Receives authorization deep link parameters (`code`, `state`) from `AuthCallbackActivity`. |
+| `Java_com_heloop_app_NativeBridge_onMediaCommand` | `src/media.rs` | Dispatches hardware key and notification transport commands into the UI channel. |
+| `Java_com_heloop_app_NativeBridge_onAuthCallback` | `src/media.rs` | Receives authorization deep link parameters (`code`, `state`) from `AuthCallbackActivity`. |
 
 ### 2.2 Java Native Bridge Invocations (Java $\to$ Rust Calls)
 | Method | Target | Description |
@@ -46,13 +46,13 @@ To capture the OAuth 2.0 PKCE redirection without relaunching or interrupting th
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
         <data
-            android:scheme="notmusic"
+            android:scheme="heloop"
             android:host="callback" />
     </intent-filter>
 </activity>
 ```
 
-When `notmusic://callback?code=...&state=...` fires:
+When `heloop://callback?code=...&state=...` fires:
 1. `AuthCallbackActivity.onCreate()` captures URI parameters.
 2. Calls `NativeBridge.onAuthCallback(code, state, error)`.
 3. Immediately calls `finish()` to return focus cleanly to the user's running session.

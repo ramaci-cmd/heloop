@@ -74,14 +74,14 @@ pub fn data_dir() -> std::path::PathBuf {
         if let Ok(p) = std::env::var("ANDROID_DATA_DIR") {
             return std::path::PathBuf::from(p);
         }
-        std::path::PathBuf::from("/data/data/com.notmusic.app/files")
+        std::path::PathBuf::from("/data/data/com.heloop.app/files")
     }
     #[cfg(not(target_os = "android"))]
     {
         if let Some(dir) = update::portable_dir() {
             return dir.join("data");
         }
-        directories::ProjectDirs::from("", "", "NotMusic").expect("no home directory").data_dir().to_path_buf()
+        directories::ProjectDirs::from("", "", "Heloop").expect("no home directory").data_dir().to_path_buf()
     }
 }
 
@@ -94,9 +94,9 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
-            .with_tag("notMusic"),
+            .with_tag("heloop"),
     );
-    log::info!("notMusic android_main starting");
+    log::info!("heloop android_main starting");
 
     let _ = ANDROID_APP.set(app.clone());
 
@@ -106,8 +106,8 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     stream::init_dev_hooks();
 
     let viewport = egui::ViewportBuilder::default()
-        .with_title("notMusic")
-        .with_app_id("notmusic");
+        .with_title("heloop")
+        .with_app_id("heloop");
 
     let options = eframe::NativeOptions {
         viewport,
@@ -121,7 +121,7 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     };
 
     let run = eframe::run_native(
-        "notMusic",
+        "heloop",
         options,
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();

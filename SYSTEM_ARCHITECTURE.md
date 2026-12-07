@@ -1,8 +1,8 @@
-# notMusic: Spotify Edition — System Architecture Specification
+# heloop: Spotify Edition — System Architecture Specification
 
 ## 1. High-Level Architectural Topology
 
-notMusic is engineered as a layered, decoupled system with clean boundaries between presentation, business logic, asynchronous networking, and platform-specific native drivers.
+heloop is engineered as a layered, decoupled system with clean boundaries between presentation, business logic, asynchronous networking, and platform-specific native drivers.
 
 ```mermaid
 graph TB
@@ -52,7 +52,7 @@ graph TB
 ## 2. Component Design & Responsibility Mapping
 
 ### 2.1 Domain Model Mapping (`src/spotify/model.rs`)
-To prevent codebase disruption and minimize UI churn, official Spotify Web API JSON structures are cleanly mapped to notMusic's existing visual presentation entities:
+To prevent codebase disruption and minimize UI churn, official Spotify Web API JSON structures are cleanly mapped to heloop's existing visual presentation entities:
 - `SpotifyTrack` $\to$ `crate::model::Track`: Extracts track ID, title, artist link arrays, album metadata, album art thumbnails, and track number.
 - `SpotifyAlbumSimple` / `SpotifyAlbum` $\to$ `crate::model::Card` / `crate::backend::Collection`: Supplies high-resolution thumbnails, artist bylines, and complete tracklists.
 - `SpotifyArtist` $\to$ `crate::model::Card` / `crate::backend::ArtistPage`: Maps follower counters, banner art, discography, and top tracks.

@@ -1,13 +1,13 @@
-# IMPLEMENTATION ROADMAP: notMusic Spotify Migration
+# IMPLEMENTATION ROADMAP: heloop Spotify Migration
 **Date:** 15 November 2026  
 **Document Status:** Approved Roadmap (Phase 0)  
-**Target Specification:** `notMusic_Spotify_PRD_v2.md`  
+**Target Specification:** `heloop_Spotify_PRD_v2.md`  
 
 ---
 
 ## 1. Phased Sequential Execution Strategy
 
-Proses transformasi notMusic dikerjakan secara bertahap dan terukur tanpa melakukan rewrite gegabah:
+Proses transformasi heloop dikerjakan secara bertahap dan terukur tanpa melakukan rewrite gegabah:
 
 ```mermaid
 flowchart LR
@@ -27,7 +27,7 @@ flowchart LR
 
 ### Phase 0 — Repository Audit & Planning `[CURRENT PHASE - DONE]`
 - [x] Inspeksi mendalam seluruh berkas source code Rust dan Java.
-- [x] Sinkronisasi pemahaman dengan `notMusic_Spotify_PRD_v2.md`.
+- [x] Sinkronisasi pemahaman dengan `heloop_Spotify_PRD_v2.md`.
 - [x] Pembuatan dokumen deliverable:
   - `MIGRATION_AUDIT.md`
   - `DEPENDENCY_MAP.md`
@@ -46,7 +46,7 @@ flowchart LR
   `user-read-private`, `user-read-email`, `user-read-playback-state`, `user-modify-playback-state`, `user-library-read`, `user-library-modify`, `playlist-read-private`, `playlist-modify-public`, `playlist-modify-private`.
 - [ ] Implementasikan callback listener & HTTP token exchange (`/api/token`).
 - [ ] Implementasikan automatic refresh token flow & penyimpanannya di `src/vault.rs`.
-- [ ] Android Custom Tabs / Intent handler untuk redirect URI `notmusic://callback`.
+- [ ] Android Custom Tabs / Intent handler untuk redirect URI `heloop://callback`.
 
 ### Phase 3 — Spotify Web API Catalog & Library Client
 - [ ] Klien HTTP asynchronous `SpotifyClient` dengan autentikasi otomatis.
@@ -59,7 +59,7 @@ flowchart LR
 - [ ] Buat abstraction trait `PlaybackController` di Rust.
 - [ ] Implementasikan Android App Remote IPC bridge di `NativeBridge.java` & `src/media.rs`.
 - [ ] Implementasikan Spotify Web API Player (`/v1/me/player/play`, `/pause`, `/next`, `/previous`, `/seek`) sebagai universal fallback.
-- [ ] Sinkronisasi dua arah playback state antara Spotify dan notMusic UI.
+- [ ] Sinkronisasi dua arah playback state antara Spotify dan heloop UI.
 - [ ] Integrasi Android MediaSession tanpa audio decoding duplikat.
 
 ### Phase 5 — Android Responsive UI Reconstruction

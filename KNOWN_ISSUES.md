@@ -1,4 +1,4 @@
-# notMusic: Spotify Edition — Known Issues, Technical Limitations & Migration Roadmap
+# heloop: Spotify Edition — Known Issues, Technical Limitations & Migration Roadmap
 
 ## 1. Known Technical Limitations
 

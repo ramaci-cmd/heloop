@@ -1,6 +1,6 @@
-# notMusic — Performance Device Matrix
+# heloop — Performance Device Matrix
 
-Dokumen ini mendefinisikan pemetaan target perangkat keras Android terhadap konfigurasi Smart Performance System pada notMusic, perilaku runtime, serta dukungan fitur.
+Dokumen ini mendefinisikan pemetaan target perangkat keras Android terhadap konfigurasi Smart Performance System pada heloop, perilaku runtime, serta dukungan fitur.
 
 ---
 

@@ -9,7 +9,7 @@ fn main() {
     // 1. Save master PNGs
     icon_512.save("assets/icon/icon.png").expect("save assets/icon/icon.png");
     icon_512.save("site/icon-512.png").expect("save site/icon-512.png");
-    icon_512.save("assets/branding/notmusic-logo.png").expect("save notmusic-logo.png");
+    icon_512.save("assets/branding/heloop-logo.png").expect("save heloop-logo.png");
     icon_512.save("assets/icon/mark.png").expect("save assets/icon/mark.png");
 
     let icon_180 = image::imageops::resize(&icon_512, 180, 180, image::imageops::FilterType::Lanczos3);
@@ -72,7 +72,7 @@ fn main() {
     let mut wordmark = RgbaImage::new(320, 80);
     let icon_thumb = image::imageops::resize(&icon_512, 70, 70, image::imageops::FilterType::Lanczos3);
     image::imageops::overlay(&mut wordmark, &icon_thumb, 5, 5);
-    wordmark.save("assets/icon/notmusic-wordmark.png").expect("save wordmark");
+    wordmark.save("assets/icon/heloop-wordmark.png").expect("save wordmark");
 
     // 4. Android (HP / Mobile) mipmaps & drawables
     let android_densities = [

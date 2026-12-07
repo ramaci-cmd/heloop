@@ -1,7 +1,7 @@
 //! Typed Spotify domain models and Web API response structures.
 //!
 //! Provides clean mapping between Spotify JSON payloads and internal
-//! notMusic UI representations (`crate::model::{Track, Card, Link, Thumb, Target}`).
+//! heloop UI representations (`crate::model::{Track, Card, Link, Thumb, Target}`).
 
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};

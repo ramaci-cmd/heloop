@@ -1,7 +1,7 @@
-# DEPENDENCY MAP: notMusic Spotify Architecture
+# DEPENDENCY MAP: heloop Spotify Architecture
 **Date:** 15 November 2026  
 **Status:** Baseline Document (Phase 0)  
-**Target Specification:** `notMusic_Spotify_PRD_v2.md`  
+**Target Specification:** `heloop_Spotify_PRD_v2.md`  
 
 ---
 

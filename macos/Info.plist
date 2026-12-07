@@ -5,17 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>notMusic</string>
+	<string>heloop</string>
 	<key>CFBundleExecutable</key>
-	<string>notmusic</string>
+	<string>heloop</string>
 	<key>CFBundleIconFile</key>
-	<string>notmusic</string>
+	<string>heloop</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.fumakill4.notmusic</string>
+	<string>com.fumakill4.heloop</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>notMusic</string>
+	<string>heloop</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

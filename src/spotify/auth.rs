@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const DEFAULT_SPOTIFY_CLIENT_ID: &str = "0e8696d5a1fd46c9a35e406085aefce6";
-pub const DEFAULT_REDIRECT_URI: &str = "notmusic://callback";
+pub const DEFAULT_REDIRECT_URI: &str = "heloop://callback";
 pub const DESKTOP_REDIRECT_URI: &str = "http://127.0.0.1:8989/callback";
 pub const WEB_PLAYER_REFRESH_PREFIX: &str = "sp_dc:";
 
@@ -115,7 +115,7 @@ pub fn listen_loopback_callback(port: u16) {
             } else if let Some(err) = parse_callback_error(target) {
                 on_auth_callback(String::new(), String::new(), err);
             }
-            let body = "<!DOCTYPE html><html><body style='font-family:sans-serif;background:#121212;color:#fff;text-align:center;padding:60px;'><h2>Signed in to notMusic!</h2><p style='color:#a7a7a7;'>You can close this tab and return to the app.</p></body></html>";
+            let body = "<!DOCTYPE html><html><body style='font-family:sans-serif;background:#121212;color:#fff;text-align:center;padding:60px;'><h2>Signed in to heloop!</h2><p style='color:#a7a7a7;'>You can close this tab and return to the app.</p></body></html>";
             let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
             let _ = stream.write_all(response.as_bytes());
             break;
@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn test_pkce_generation() {
-        let session = PkceSession::new("notmusic://callback".to_string());
+        let session = PkceSession::new("heloop://callback".to_string());
         assert_eq!(session.code_verifier.len(), 64);
         assert!(!session.code_challenge.is_empty());
         assert!(!session.state.is_empty());

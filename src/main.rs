@@ -284,5 +284,5 @@ fn data_dir() -> std::path::PathBuf {
     if let Some(dir) = update::portable_dir() {
         return dir.join("data");
     }
-    directories::ProjectDirs::from("", "", "NotMusic").expect("no home directory").data_dir().to_path_buf()
+    directories::ProjectDirs::from("", "", "Heloop").expect("no home directory").data_dir().to_path_buf()
 }

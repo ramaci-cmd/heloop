@@ -1,6 +1,6 @@
 # Local recommendation ranking
 
-NotMusic does not claim to reproduce Bitchord's internal recommendation algorithm or a provider's ranking model. This module is a deterministic local similarity heuristic for ranking candidate tracks that a provider has already returned.
+Heloop does not claim to reproduce Bitchord's internal recommendation algorithm or a provider's ranking model. This module is a deterministic local similarity heuristic for ranking candidate tracks that a provider has already returned.
 
 ## Inputs and score
 

@@ -1,8 +1,8 @@
-# notMusic — Comprehensive Performance Audit Report
+# heloop — Comprehensive Performance Audit Report
 
 ## Executive Summary
 
-Audit performa mendalam telah dilakukan terhadap source code aktual **notMusic** (native Rust music player menggunakan `egui`, `eframe`, `rodio`, `cpal`, `symphonia`). Fokus utama audit ini adalah mengidentifikasi bottleneck CPU, GPU, RAM, baterai, dan stabilitas frame rate pada platform Android (dari entry-level RAM 3–4GB hingga flagship RAM 12GB+), tanpa mengorbankan kualitas decoding audio dan stabilitas playback.
+Audit performa mendalam telah dilakukan terhadap source code aktual **heloop** (native Rust music player menggunakan `egui`, `eframe`, `rodio`, `cpal`, `symphonia`). Fokus utama audit ini adalah mengidentifikasi bottleneck CPU, GPU, RAM, baterai, dan stabilitas frame rate pada platform Android (dari entry-level RAM 3–4GB hingga flagship RAM 12GB+), tanpa mengorbankan kualitas decoding audio dan stabilitas playback.
 
 ---
 

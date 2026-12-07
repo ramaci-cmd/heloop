@@ -1,4 +1,4 @@
-# notMusic: Spotify Edition — Software Requirements Specification (SRS)
+# heloop: Spotify Edition — Software Requirements Specification (SRS)
 
 ## 1. System Scope & Architecture
 
@@ -54,7 +54,7 @@ graph TD
 sequenceDiagram
     autonumber
     actor User
-    participant App as notMusic UI
+    participant App as heloop UI
     participant Net as Tokio Backend
     participant Browser as Custom Tab / System Browser
     participant SpotifyAuth as accounts.spotify.com
@@ -66,7 +66,7 @@ sequenceDiagram
     Net->>Net: Generate PKCE verifier + SHA256 challenge
     Net->>Browser: Open Spotify Authorization URL
     Browser->>SpotifyAuth: Prompt user login & grant permissions
-    SpotifyAuth->>Browser: Redirect to notmusic://callback?code=...&state=...
+    SpotifyAuth->>Browser: Redirect to heloop://callback?code=...&state=...
     Browser->>Bridge: Intercept deep link via AuthCallbackActivity
     Bridge->>App: JNI onAuthCallback(code, state)
     App->>Net: Req::SpotifyExchangeCode { code, state }

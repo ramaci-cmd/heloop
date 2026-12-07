@@ -32,7 +32,7 @@ impl App {
             self.toast("Sign in to upload music");
         } else if ok.is_empty() {
             if !skipped.is_empty() {
-                self.toast("notMusic only takes MP3, M4A, FLAC, OGG, and WMA files");
+                self.toast("heloop only takes MP3, M4A, FLAC, OGG, and WMA files");
             }
         } else {
             self.toast(if ok.len() == 1 { "Uploading 1 song…".to_owned() } else { format!("Uploading {} songs…", ok.len()) });

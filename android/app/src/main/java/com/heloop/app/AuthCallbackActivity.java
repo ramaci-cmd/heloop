@@ -1,4 +1,4 @@
-package com.notmusic.app;
+package com.heloop.app;
 
 import android.app.Activity;
 import android.content.Intent;
@@ -7,7 +7,7 @@ import android.os.Bundle;
 import android.util.Log;
 
 public class AuthCallbackActivity extends Activity {
-    private static final String TAG = "notMusic:AuthCallback";
+    private static final String TAG = "heloop:AuthCallback";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

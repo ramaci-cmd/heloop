@@ -1,13 +1,13 @@
-# MIGRATION AUDIT: notMusic to Spotify-Powered Android-First Architecture
+# MIGRATION AUDIT: heloop to Spotify-Powered Android-First Architecture
 **Date:** 15 November 2026  
 **Document Status:** Complete Initial Deliverable (Phase 0)  
-**Target Specification:** `notMusic_Spotify_PRD_v2.md`  
+**Target Specification:** `heloop_Spotify_PRD_v2.md`  
 
 ---
 
 ## 1. Executive Summary
 
-Proyek **notMusic** sedang dimigrasikan dari arsitektur multi-provider berbasis YouTube Music, Hi-Res addon, dan internal audio decoder menuju arsitektur **Spotify sebagai satu-satunya penyedia musik (sole music provider)** dengan prioritas **Android-first**.
+Proyek **heloop** sedang dimigrasikan dari arsitektur multi-provider berbasis YouTube Music, Hi-Res addon, dan internal audio decoder menuju arsitektur **Spotify sebagai satu-satunya penyedia musik (sole music provider)** dengan prioritas **Android-first**.
 
 Audit ini mendokumentasikan kondisi aktual dari seluruh source code, dependency, model data, UI, dan subsistem platform yang ada di repository sebelum modifikasi dimulai.
 
@@ -15,7 +15,7 @@ Audit ini mendokumentasikan kondisi aktual dari seluruh source code, dependency,
 
 ## 2. Inventory of Existing Codebase Modules
 
-### 2.1 Rust Application Core (`NotMusic/src/`)
+### 2.1 Rust Application Core (`Heloop/src/`)
 
 | File / Modul | Baris Kode / Ukuran | Tanggung Jawab Saat Ini | Nasib dalam Migrasi Spotify |
 | :--- | :--- | :--- | :--- |
@@ -43,7 +43,7 @@ Audit ini mendokumentasikan kondisi aktual dari seluruh source code, dependency,
 
 | Komponen | Status Saat Ini | Rencana Transformasi Spotify |
 | :--- | :--- | :--- |
-| **`AndroidManifest.xml`** | Mendaftarkan `NativeActivity`, `LoginActivity`, `MediaPlaybackService` | Tambahkan custom URI scheme untuk OAuth callback (`notmusic://callback`), queries paket `com.spotify.music`. |
+| **`AndroidManifest.xml`** | Mendaftarkan `NativeActivity`, `LoginActivity`, `MediaPlaybackService` | Tambahkan custom URI scheme untuk OAuth callback (`heloop://callback`), queries paket `com.spotify.music`. |
 | **`MediaPlaybackService.java`** | Mengelola Foreground Service `mediaPlayback` dan `MediaSession` | Hubungkan dengan status pemutaran Spotify; hindari audio ganda jika Spotify memutar di latar belakang. |
 | **`NativeBridge.java`** | JNI bridge untuk command Play/Pause/Next/Prev/Seek | Tambahkan method untuk Spotify Auth (PKCE exchange), App Remote connect/disconnect, dan playback state bridge. |
 | **`LoginActivity.java`** | WebView untuk login Google/YouTube | Ubah menjadi OAuth PKCE browser / Custom Tabs launcher untuk otorisasi Spotify yang aman tanpa menanam client secret. |

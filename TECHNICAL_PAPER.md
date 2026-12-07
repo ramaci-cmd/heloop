@@ -1,19 +1,19 @@
-# Comprehensive Technical Reverse-Engineering Paper: notMusic
+# Comprehensive Technical Reverse-Engineering Paper: heloop
 
 ---
 
 ## Documentation Metadata & Versioning
 
-- **Application Name:** notMusic (Internal Crate Identifier: `notmusic`, Legacy / Protocol Name: `ytm-rs`)
-- **Repository URL:** `https://github.com/fumakill4/notMusic`
+- **Application Name:** heloop (Internal Crate Identifier: `heloop`, Legacy / Protocol Name: `ytm-rs`)
+- **Repository URL:** `https://github.com/fumakill4/heloop`
 - **License:** GNU General Public License v3.0 (`GPL-3.0-only`)
 - **Documentation Generation Date:** November 15, 2026
-- **Project Version:** `1.0.0` [Source: `NotMusic/Cargo.toml`, line 3]
-- **Internal Build Number:** `5` [Source: `NotMusic/src/lib.rs`, line 47; `NotMusic/src/main.rs`, line 54]
+- **Project Version:** `1.0.0` [Source: `Heloop/Cargo.toml`, line 3]
+- **Internal Build Number:** `5` [Source: `Heloop/src/lib.rs`, line 47; `Heloop/src/main.rs`, line 54]
 - **Rust Edition & Toolchain:** Rust Edition 2024 (`rustc 1.100.0 (0ef1bc386 2026-11-09)`, `cargo 1.100.0`)
 - **Host Toolchain & OS:** Windows 10/11 x86_64, MinGW-w64 GCC 16.2.0 (w64devkit), Microsoft Edge WebView2
-- **Android Target Environment:** Package `com.notmusic.app`, Minimum SDK 26, Target SDK 33, `cargo-apk`
-- **Git Commit Hash at Snapshot:** `42b3517` (`42b3517 docs: use genuine notMusic app screenshots`)
+- **Android Target Environment:** Package `com.heloop.app`, Minimum SDK 26, Target SDK 33, `cargo-apk`
+- **Git Commit Hash at Snapshot:** `42b3517` (`42b3517 docs: use genuine heloop app screenshots`)
 - **Repository State:** Clean tracking branch `main`, local modifications in tree adding cross-platform Android native activity support, responsive layout scaling, and Turnstile headless fallbacks.
 - **Documentation Scope:** Full reverse-engineering of all desktop, Android, cloud worker, and build script components in the active workspace (`c:\Users\Elang\Documents\hiress projek`).
 - **Known Analysis Limitations:** iOS Swift wrapper sources are packaged externally; iOS capabilities are reverse-engineered from shared engine bindings and asset declarations.
@@ -24,8 +24,8 @@
 
 For future engineers and autonomous AI agents modifying this codebase, the following strict hierarchy of truth applies:
 
-1. **Current Application Source Code:** Actual Rust implementation in `NotMusic/src/`, `build.rs`, and `server/src/`.
-2. **Current Configuration and Build Files:** `Cargo.toml`, `Cargo.lock`, `installer/notmusic.iss`, and shell/PowerShell build scripts.
+1. **Current Application Source Code:** Actual Rust implementation in `Heloop/src/`, `build.rs`, and `server/src/`.
+2. **Current Configuration and Build Files:** `Cargo.toml`, `Cargo.lock`, `installer/heloop.iss`, and shell/PowerShell build scripts.
 3. **Existing Automated Unit & Integration Tests:** Embedded test modules (`#[cfg(test)]`) and verified compiler constraints.
 4. **This Technical Paper (`TECHNICAL_PAPER.md`):** Comprehensive reverse-engineered architecture reference.
 5. **Comments and Legacy Documentation:** Source code inline comments, `README.md`, and changelogs.
@@ -71,14 +71,14 @@ If any statement in this paper contradicts the current source code, the source c
 ## Chapter 1 — Executive Overview
 
 ### 1.1 Application Name and Purpose
-**notMusic** is a high-performance, native music player application written in Rust. Designed as an independent, lightweight alternative to resource-heavy web/Electron-based music clients (such as the official YouTube Music desktop web wrapper or Spotify desktop), notMusic provides an uncompromised native client experience for YouTube Music. It combines YouTube Music's extensive catalog with multi-source lossless/hi-res audio matching, Dolby Atmos decoding, time-synced syllable-by-syllable karaoke lyrics, real-time shared listening sessions ("Jam"), Spotify library migration, and extensive platform integrations (Windows SMTC, taskbar thumbnail controls, macOS Now Playing, Linux MPRIS, and Android native audio).
+**heloop** is a high-performance, native music player application written in Rust. Designed as an independent, lightweight alternative to resource-heavy web/Electron-based music clients (such as the official YouTube Music desktop web wrapper or Spotify desktop), heloop provides an uncompromised native client experience for YouTube Music. It combines YouTube Music's extensive catalog with multi-source lossless/hi-res audio matching, Dolby Atmos decoding, time-synced syllable-by-syllable karaoke lyrics, real-time shared listening sessions ("Jam"), Spotify library migration, and extensive platform integrations (Windows SMTC, taskbar thumbnail controls, macOS Now Playing, Linux MPRIS, and Android native audio).
 
 ### 1.2 Problems the Application Solves
-1. **Resource Consumption of Electron/Web Players:** Typical music streaming clients consume hundreds of megabytes of RAM and induce continuous background CPU/GPU load. notMusic compiles to a native binary using `egui` and `rodio`/`symphonia`, running with low memory footprints (~40–80 MB resident set size) and near-zero idle CPU usage.
-2. **Audio Quality Constraints:** Standard YouTube Music streams are limited to 128 kbps AAC/Opus (or 256 kbps AAC for Premium). notMusic implements an intelligent hi-res addon system that queries external audiophile sources for 24-bit FLAC, ALAC, or Dolby Atmos (E-AC-3 JOC) renditions, automatically falling back to YouTube audio only when hi-res matches do not exist.
-3. **Synchronized Lyrics Deficits:** Standard music services often lack synchronized lyrics or restrict word-by-word timing. notMusic integrates 16 lyric providers across 8 distinct lyric networks (Better Lyrics, Unison, Musixmatch, LRCLib, lrc.red, etc.), featuring syllable-level precision, Romanization, multi-language translation, and right-to-left (RTL) Arabic/Hebrew shaping.
-4. **Platform-Native Fluidity:** Web wrappers lack tight operating system integration. notMusic embeds deeply into platform subsystems: Windows Credential Manager for authentication, Windows DWM for custom title bar styling and corner rounding, Windows Taskbar thumbnail toolbar (`ITaskbarList3`), system tray minimize/restore, Discord Rich Presence, and Last.fm scrobbling.
-5. **Catalog Lock-in:** Migrating playlists and liked songs from Spotify to YouTube Music normally requires paid third-party web services. notMusic builds in an automated, fuzzy-scored Spotify-to-YouTube Music migration engine with human-in-the-loop review.
+1. **Resource Consumption of Electron/Web Players:** Typical music streaming clients consume hundreds of megabytes of RAM and induce continuous background CPU/GPU load. heloop compiles to a native binary using `egui` and `rodio`/`symphonia`, running with low memory footprints (~40–80 MB resident set size) and near-zero idle CPU usage.
+2. **Audio Quality Constraints:** Standard YouTube Music streams are limited to 128 kbps AAC/Opus (or 256 kbps AAC for Premium). heloop implements an intelligent hi-res addon system that queries external audiophile sources for 24-bit FLAC, ALAC, or Dolby Atmos (E-AC-3 JOC) renditions, automatically falling back to YouTube audio only when hi-res matches do not exist.
+3. **Synchronized Lyrics Deficits:** Standard music services often lack synchronized lyrics or restrict word-by-word timing. heloop integrates 16 lyric providers across 8 distinct lyric networks (Better Lyrics, Unison, Musixmatch, LRCLib, lrc.red, etc.), featuring syllable-level precision, Romanization, multi-language translation, and right-to-left (RTL) Arabic/Hebrew shaping.
+4. **Platform-Native Fluidity:** Web wrappers lack tight operating system integration. heloop embeds deeply into platform subsystems: Windows Credential Manager for authentication, Windows DWM for custom title bar styling and corner rounding, Windows Taskbar thumbnail toolbar (`ITaskbarList3`), system tray minimize/restore, Discord Rich Presence, and Last.fm scrobbling.
+5. **Catalog Lock-in:** Migrating playlists and liked songs from Spotify to YouTube Music normally requires paid third-party web services. heloop builds in an automated, fuzzy-scored Spotify-to-YouTube Music migration engine with human-in-the-loop review.
 
 ### 1.3 Target Users and Use Cases
 - **Audiophiles and High-Fidelity Enthusiasts:** Users seeking lossless CD-quality (16-bit/44.1 kHz), hi-res (24-bit/96 kHz+), or spatial Dolby Atmos audio while retaining YouTube Music's recommendation algorithms and discovery feeds.
@@ -112,7 +112,7 @@ If any statement in this paper contradicts the current source code, the source c
 | **Cloud Infrastructure**| Cloudflare Workers, Rust `workers-rs 0.7.4`, Durable Objects (SQLite-backed) |
 
 ### 1.6 General Technical Characteristics
-- **Binary Architecture:** Dual-target compilation as both a standalone executable binary (`[[bin]] name = "notmusic"`) and a shared/static library (`[lib] crate-type = ["cdylib", "rlib"]`) for Android JNI native activity.
+- **Binary Architecture:** Dual-target compilation as both a standalone executable binary (`[[bin]] name = "heloop"`) and a shared/static library (`[lib] crate-type = ["cdylib", "rlib"]`) for Android JNI native activity.
 - **Memory Safety:** Strict adherence to safe Rust; isolated `unsafe` blocks exclusively for Win32 API calls, QuickJS FFI bindings, raw window handle extraction, and OpenGL string queries.
 - **Heap Optimization:** Windows PE manifest embeds `SegmentHeap` configuration, mitigating long-term heap fragmentation and returning physical pages to the OS after large JSON parses or image decodes.
 - **Multi-Process Architecture:** Webviews for Google authentication, Spotify login, and Cloudflare Turnstile token acquisition are isolated into dedicated child processes (`--login`, `--spotify-login`, `--turnstile`), ensuring web rendering crashes cannot bring down audio playback.
@@ -123,20 +123,20 @@ If any statement in this paper contradicts the current source code, the source c
 The codebase has evolved through four major generational phases preserved in project archives and commit history:
 1. **Jacky Chan's BitChord PC Continued:** The original desktop application establishing the native Rust/egui/rodio architecture for YouTube Music playback.
 2. **LoserDenji's Bitchord Desktop Revived:** Continued desktop maintenance, refining the macOS bundle structure and Apple Silicon packaging.
-3. **Not BitChord / BitChord Sample:** Transitional prototype retained in workspace historical reports (`NotMusic/Daily Report/`), proving the feasibility of high-performance desktop music players without Electron or React.
-4. **notMusic 1.0.0 (by Fumakill4 / C. Tambayong):** The modern incarnation ("Not Apple. Not Spotify. Just Music."). Fully standardized branding, custom typography, audio output device enumeration, responsive mobile layout, and Android native activity compilation.
+3. **Not BitChord / BitChord Sample:** Transitional prototype retained in workspace historical reports (`Heloop/Daily Report/`), proving the feasibility of high-performance desktop music players without Electron or React.
+4. **heloop 1.0.0 (by Fumakill4 / C. Tambayong):** The modern incarnation ("Not Apple. Not Spotify. Just Music."). Fully standardized branding, custom typography, audio output device enumeration, responsive mobile layout, and Android native activity compilation.
 
 #### 1.7.2 Multi-Build Evolution Analysis (Daily Reports & Git History)
-- **Build 1 (2026-11-10) [Source: `Daily Report/20261110 - NotMusic 1.0.0 Native Rust Port.md`]:**
+- **Build 1 (2026-11-10) [Source: `Daily Report/20261110 - Heloop 1.0.0 Native Rust Port.md`]:**
   - Forked from BitChord Sample, retaining the native Rust, egui/eframe, and Rodio audio foundation.
-  - Rebranded binary to `notmusic` and application identifier to `com.fumakill4.notmusic`.
+  - Rebranded binary to `heloop` and application identifier to `com.fumakill4.heloop`.
   - Icon generation from `Glossy Pink Musical Note Icon.png` to multi-resolution Windows ICO and macOS `.icns`.
-  - Added Settings › Version & Updates with unauthenticated GitHub Releases checking against `fumakill4/NotMusic`.
-  - Initial Apple Silicon macOS DMG packaging (`NotMusic-v1.0.0-macos-arm64.dmg`).
-- **Build 2 (2026-11-10) [Source: `Daily Report/20261110 - NotMusic 1.0.0 Native Rust Port.md`, line 46]:**
-  - Integrated white NotMusic wordmark into the sidebar navigation rail (`assets/icon/notmusic-wordmark.png`).
+  - Added Settings › Version & Updates with unauthenticated GitHub Releases checking against `fumakill4/Heloop`.
+  - Initial Apple Silicon macOS DMG packaging (`Heloop-v1.0.0-macos-arm64.dmg`).
+- **Build 2 (2026-11-10) [Source: `Daily Report/20261110 - Heloop 1.0.0 Native Rust Port.md`, line 46]:**
+  - Integrated white Heloop wordmark into the sidebar navigation rail (`assets/icon/heloop-wordmark.png`).
   - Set default first-launch geometry to a centered 1100 × 740 pt window rather than defaulting to an unconstrained maximized state.
-  - Added centered Settings footer citing `NotMusic v1.0.0 (build 2)` and creator attribution (`C. Tambayong`).
+  - Added centered Settings footer citing `Heloop v1.0.0 (build 2)` and creator attribution (`C. Tambayong`).
   - Removed macOS MiniPlayer inner rounded background border, allowing native window corners to frame the view.
 - **Build 3 (2026-11-10) [Source: `Daily Report/20261110 - Save Point - MiniPlayer Reference Layout.md`]:**
   - Removed rectangular dark gradient band extending behind the floating player capsule (`src/ui/shell.rs`).
@@ -154,7 +154,7 @@ The codebase has evolved through four major generational phases preserved in pro
 ## Chapter 2 — System Architecture & Subsystem Boundaries
 
 ### 2.1 Overall Architecture
-notMusic is structured around an event-driven, decoupled actor architecture with strict separation between the User Interface (UI), the Network Backend (`Backend`), the Audio Synthesis Engine (`audio`), and external Platform Integrations. Communication between subsystems is mediated exclusively through non-blocking unbounded channels (`crossbeam-channel`) and lock-free atomic state snapshots (`AudioStatus`).
+heloop is structured around an event-driven, decoupled actor architecture with strict separation between the User Interface (UI), the Network Backend (`Backend`), the Audio Synthesis Engine (`audio`), and external Platform Integrations. Communication between subsystems is mediated exclusively through non-blocking unbounded channels (`crossbeam-channel`) and lock-free atomic state snapshots (`AudioStatus`).
 
 ### 2.2 System Architecture Diagram
 
@@ -251,11 +251,11 @@ c:\Users\Elang\Documents\hiress projek\
 ├── Build-Android-APK.bat          # Root build script orchestrating Android aarch64 APK compilation
 ├── build_check.ps1               # PowerShell environment setup for GCC/Cargo check
 ├── build_release.ps1             # PowerShell script compiling optimized release binary + DLL staging
-├── notMusic.apk                  # Compiled Android release APK package (13.4 MB)
-├── Run-notMusic.bat              # Convenience launcher for target/release/notmusic.exe
+├── heloop.apk                  # Compiled Android release APK package (13.4 MB)
+├── Run-heloop.bat              # Convenience launcher for target/release/heloop.exe
 ├── windres_wrapper.c             # Custom C wrapper resolving 8.3 short paths for MinGW windres.exe
 ├── w64devkit\                    # Embedded x86_64 MinGW-w64 GCC 16.2.0 toolchain
-└── NotMusic\                     # Primary Rust project repository root
+└── Heloop\                     # Primary Rust project repository root
     ├── .gitignore                # Git ignore configuration
     ├── apk_runner.bat            # Android SDK/NDK path setup and cargo-apk wrapper
     ├── build.rs                  # Build script: PE icon embedding, theme cover embedding, SegmentHeap
@@ -266,12 +266,12 @@ c:\Users\Elang\Documents\hiress projek\
     ├── README.md                 # Project README, screenshots, and build prerequisites
     ├── release.keystore          # Keystore for signing Android release APKs
     ├── assets\                   # Application static runtime assets
-    │   ├── branding\             # Official notMusic logotypes and banners
+    │   ├── branding\             # Official heloop logotypes and banners
     │   ├── icon\                 # Application icons and runtime selectable variants (.ico, .svg)
     │   ├── quality\              # Hi-res audio badge icons (lossless.png, atmos.png)
     │   └── themes\               # Theme presets JSON and embedded cover thumbnails
     ├── docs\                     # Documentation images and release artifacts
-    ├── installer\                # Inno Setup Windows installer script (notmusic.iss)
+    ├── installer\                # Inno Setup Windows installer script (heloop.iss)
     ├── linux\                    # Desktop entries and icons for Linux packaging
     ├── macos\                    # macOS Info.plist and DMG creation scripts
     ├── server\                   # Cloudflare Workers Jam relay backend (Rust + workers-rs)
@@ -358,10 +358,10 @@ c:\Users\Elang\Documents\hiress projek\
 ```
 
 ### 3.2 Key Supporting Scripts & Build Files
-- **`Build-Android-APK.bat`:** Batch script invoking `apk_runner.bat` to compile `notMusic` targeting `aarch64-linux-android`, producing an optimized APK signed with `release.keystore`, copying it to the workspace root as `notMusic.apk`.
-- **`build_release.ps1`:** Release build automation for Windows x86_64 using `w64devkit` MinGW GCC 16.2.0. Compiles release binary with 4 parallel jobs, automatically detects and copies `WebView2Loader.dll` from the `webview2-com-sys` build directory adjacent to `notmusic.exe`.
+- **`Build-Android-APK.bat`:** Batch script invoking `apk_runner.bat` to compile `heloop` targeting `aarch64-linux-android`, producing an optimized APK signed with `release.keystore`, copying it to the workspace root as `heloop.apk`.
+- **`build_release.ps1`:** Release build automation for Windows x86_64 using `w64devkit` MinGW GCC 16.2.0. Compiles release binary with 4 parallel jobs, automatically detects and copies `WebView2Loader.dll` from the `webview2-com-sys` build directory adjacent to `heloop.exe`.
 - **`windres_wrapper.c`:** Custom C bridge executable addressing MinGW `windres` bugs where command-line include paths containing spaces fail to parse. Resolves Windows 8.3 short names (`GetShortPathNameW`) before forwarding to the true GNU resource compiler.
-- **`NotMusic/build.rs`:** Rust build script. Compiles `assets/icon/icon.ico` and embeds the `SegmentHeap` manifest into the Windows PE binary using `winresource`. Also reads `assets/themes/covers/*.jpg` and generates an embedded Rust array lookup table in `$OUT_DIR/theme_covers.rs`.
+- **`Heloop/build.rs`:** Rust build script. Compiles `assets/icon/icon.ico` and embeds the `SegmentHeap` manifest into the Windows PE binary using `winresource`. Also reads `assets/themes/covers/*.jpg` and generates an embedded Rust array lookup table in `$OUT_DIR/theme_covers.rs`.
 
 ---
 
@@ -371,7 +371,7 @@ c:\Users\Elang\Documents\hiress projek\
 ## Chapter 4 — Code Architecture & Module Organization
 
 ### 4.1 Crates, Targets and Modularity
-The codebase is organized as a unified workspace crate named `notmusic` [Source: `NotMusic/Cargo.toml`, line 2]. It defines both a library target (`src/lib.rs`) and an executable binary target (`src/main.rs`). The library target allows compilation as a C-dynamic library (`cdylib`) and Rust static library (`rlib`) for Android Native Activity deployment, while the binary target produces the desktop executable.
+The codebase is organized as a unified workspace crate named `heloop` [Source: `Heloop/Cargo.toml`, line 2]. It defines both a library target (`src/lib.rs`) and an executable binary target (`src/main.rs`). The library target allows compilation as a C-dynamic library (`cdylib`) and Rust static library (`rlib`) for Android Native Activity deployment, while the binary target produces the desktop executable.
 
 The root module tree encompasses 43 distinct modules, maintaining strong encapsulation and strict separation of concerns.
 
@@ -581,7 +581,7 @@ Parses synchronized lyrics across multiple formats (LRC, QRC, TTML) and renders 
 Synchronizes music playback among up to 16 remote users in real time using a lightweight Cloudflare Workers relay without proxying proprietary audio streams.
 
 #### 5.5.2 Functional Sequence
-1. **Room Creation / Join:** Client establishes a WebSocket connection to `wss://jam.notmusic.app/jam/{CODE}` [Source: `src/jam.rs`, lines 33–50].
+1. **Room Creation / Join:** Client establishes a WebSocket connection to `wss://jam.heloop.app/jam/{CODE}` [Source: `src/jam.rs`, lines 33–50].
 2. **Cloudflare Worker Durable Object:** The server instantiates a SQLite-backed `Room` Durable Object [Source: `server/src/lib.rs`, line 72]. The host maintains authority over room state (`RoomState` containing active `video_id`, playback position, queue, and `tick`).
 3. **State Broadcasting:** Every 500 ms while playing, the host emits a `Tick { at: position_ms, playing: true }`. The relay broadcasts this tick stamped with server time `ts` to all guest sockets [Source: `server/src/lib.rs`, line 210].
 4. **Clock Sync & Latency Compensation:** Guests calculate network round-trip time (RTT) via periodic `ping`/`pong` exchanges. When the host position drifts by > 250 ms, the guest executes `AudioCmd::SeekLive { pos, at }`, adjusting position based on elapsed flight time [Source: `src/audio.rs`, line 34; `src/ui/jam.rs`, lines 461–525].
@@ -620,7 +620,7 @@ Protects sensitive Google authentication cookies (`SAPISID`, `__Secure-3PSID`, `
 
 ### 6.1 Application Startup Sequence
 
-The entry point of notMusic differs between desktop operating systems (`src/main.rs`) and Android (`src/lib.rs`).
+The entry point of heloop differs between desktop operating systems (`src/main.rs`) and Android (`src/lib.rs`).
 
 #### 6.1.1 Desktop Startup Flow (`src/main.rs`)
 1. **Windows Subsystem Configuration:** `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` suppresses the console window on release Windows builds [Source: `src/main.rs`, line 1].
@@ -634,7 +634,7 @@ The entry point of notMusic differs between desktop operating systems (`src/main
    - Evaluates arguments for custom protocol URLs (`ytm-rs://jam/CODE` or `--show`).
    - If a running instance exists, `deeplink::forward_to_running(&code)` connects to the local named pipe (`\\.\pipe\ytm-rs-jam-{hash}` on Windows or Unix domain socket), hands off the command to the primary instance, and exits immediately (`code 0`) [Source: `src/main.rs`, lines 84–91; `src/deeplink.rs`, line 127].
 4. **Environment & Logging Initialization:**
-   - Invokes `logging::init(&data_dir())` to configure log redirection to `notmusic.log` with teeing to stderr [Source: `src/main.rs`, line 95].
+   - Invokes `logging::init(&data_dir())` to configure log redirection to `heloop.log` with teeing to stderr [Source: `src/main.rs`, line 95].
    - Cleans old update staging directories via `update::clean_portable()` [Source: `src/main.rs`, line 99].
    - Initializes proxy settings (`proxy::init`) and developer hooks (`stream::init_dev_hooks()`) [Source: `src/main.rs`, lines 100–101].
 5. **Window Viewport & Native Options Construction:**
@@ -653,9 +653,9 @@ The entry point of notMusic differs between desktop operating systems (`src/main
    - Returns initialized `ui::App` struct [Source: `src/main.rs`, lines 220–230].
 
 #### 6.1.2 Android Startup Flow (`src/lib.rs`)
-1. In `android_main(app: AndroidApp)`, initializes `android_logger` with log level `Info` and tag `notMusic` [Source: `src/lib.rs`, lines 84–92].
+1. In `android_main(app: AndroidApp)`, initializes `android_logger` with log level `Info` and tag `heloop` [Source: `src/lib.rs`, lines 84–92].
 2. Sets static `ANDROID_APP` cell for native asset access.
-3. Sets `data_dir` to `/data/data/com.notmusic.app/files` [Source: `src/lib.rs`, line 71].
+3. Sets `data_dir` to `/data/data/com.heloop.app/files` [Source: `src/lib.rs`, line 71].
 4. Configures `eframe::NativeOptions` with `android_app: Some(app)` and OpenGL ES (`Renderer::Glow`) [Source: `src/lib.rs`, lines 106–115].
 5. Disables tray icon and desktop-specific OS media handles, launching `ui::App` with mobile viewport flags [Source: `src/lib.rs`, line 167].
 
@@ -683,7 +683,7 @@ sequenceDiagram
             Pipe->>Pipe: Send code / show command to existing instance
             Main-->>OS: Exit code 0
         else First instance
-            Main->>Log: Initialize file logger (notmusic.log)
+            Main->>Log: Initialize file logger (heloop.log)
             Main->>Audio: Spawn real-time audio thread
             Main->>BE: Instantiate Tokio runtime & Backend actor
             Main->>Eframe: Initialize window & renderer (Glow/WGPU)
@@ -739,7 +739,7 @@ flowchart TD
         AppRon["app.ron\n(UI State, Preferences, Volume)"]
         ImageCache["cache/images/\n(Disk Cached Album Art - LRU)"]
         OfflineMusic["downloads/\n(Tagged .m4a Audio Files)"]
-        AppLogs["notmusic.log & notmusic.prev.log\n(Diagnostic Logs)"]
+        AppLogs["heloop.log & heloop.prev.log\n(Diagnostic Logs)"]
     end
 
     subgraph OS_Vault ["Native OS Credential Store (keyring)"]
@@ -763,11 +763,11 @@ flowchart TD
 
 | Storage Entity | File / Location Path | Format | Lifecycle & Persistence Policy |
 | :--- | :--- | :--- | :--- |
-| **Application State** | `%APPDATA%\NotMusic\data\app.ron` (Windows)<br>`~/Library/Application Support/NotMusic/data/app.ron` (macOS) | RON (Rusty Object Notation) | Persisted on exit. Contains window coordinates, theme ID, volume, equalizer curves, sidebar state, active queue. |
+| **Application State** | `%APPDATA%\Heloop\data\app.ron` (Windows)<br>`~/Library/Application Support/Heloop/data/app.ron` (macOS) | RON (Rusty Object Notation) | Persisted on exit. Contains window coordinates, theme ID, volume, equalizer curves, sidebar state, active queue. |
 | **Credential Vault** | Windows Credential Manager (`ytm-rs` target)<br>macOS Login Keychain<br>Linux Secret Service | Chunked Binary / JSON | Persisted indefinitely until manual logout or server session revocation. Secrets chunked into 2,560-byte segments. |
 | **Image Disk Cache** | `<data_dir>/cache/images/<hash>` | Raw JPEG / WebP / PNG bytes | Cached on first download. `images::trim()` automatically enforces size caps, purging least-recently accessed images. |
 | **Offline Audio** | `<data_dir>/downloads/<artist> - <title>.m4a` | MP4 AAC / ALAC with ID3 metadata | Persisted permanently until deleted by user. Contains embedded cover art and metadata written via `mp4ameta`. |
-| **Diagnostic Logs** | `<data_dir>/notmusic.log`<br>`<data_dir>/notmusic.prev.log` | Plain UTF-8 Text | Rotated on every application launch. Sub-process webview logs stored as `notmusic-login.log`, `notmusic-turnstile.log`. |
+| **Diagnostic Logs** | `<data_dir>/heloop.log`<br>`<data_dir>/heloop.prev.log` | Plain UTF-8 Text | Rotated on every application launch. Sub-process webview logs stored as `heloop-login.log`, `heloop-turnstile.log`. |
 
 ### 7.3 Data Flow & Transformation Pipeline
 1. **Network Ingestion:** InnerTube responses arrive as raw Gzip-compressed JSON.
@@ -783,7 +783,7 @@ flowchart TD
 ## Chapter 8 — User Interface & Interaction Architecture
 
 ### 8.1 UI Framework & Rendering Architecture
-notMusic uses **`egui 0.37.0`**, an immediate-mode GUI library for Rust, hosted inside **`eframe 0.37.0`**. 
+heloop uses **`egui 0.37.0`**, an immediate-mode GUI library for Rust, hosted inside **`eframe 0.37.0`**. 
 - **Immediate-Mode Paradigm:** The entire interface is declared each frame as a function of the current application state. There is no retained widget DOM. UI elements are drawn directly into render batches, eliminating state synchronization bugs.
 - **Hardware Acceleration:** Supports two distinct graphics backends switchable via settings [Source: `src/renderer.rs`, lines 11–18]:
   - **OpenGL ES / Desktop OpenGL (`glow`):** Default backend; highly compatible across legacy GPUs and virtualized environments.
@@ -823,7 +823,7 @@ Supports a dedicated picture-in-picture mode:
 
 ### 8.6 Mobile UI Architecture & Responsive Dynamic Reflow
 
-To provide a native touch experience on Android and compact desktop windows, notMusic implements a dedicated responsive mobile presentation subsystem [Source: `src/ui/shell.rs`, lines 165–175, 441–523, 805–905]:
+To provide a native touch experience on Android and compact desktop windows, heloop implements a dedicated responsive mobile presentation subsystem [Source: `src/ui/shell.rs`, lines 165–175, 441–523, 805–905]:
 
 ```mermaid
 flowchart TD
@@ -872,7 +872,7 @@ flowchart TD
 
 ### 9.1 Rust Crates Inventory
 
-The application depends on 38 core crates and multiple target-specific platform crates declared in `Cargo.toml` [Source: `NotMusic/Cargo.toml`, lines 44–115]:
+The application depends on 38 core crates and multiple target-specific platform crates declared in `Cargo.toml` [Source: `Heloop/Cargo.toml`, lines 44–115]:
 
 | Crate Name | Version | Primary Purpose | Source Location / Usage |
 | :--- | :--- | :--- | :--- |
@@ -904,7 +904,7 @@ The application depends on 38 core crates and multiple target-specific platform 
 
 ```mermaid
 flowchart LR
-    App["notMusic Native Client"]
+    App["heloop Native Client"]
     
     subgraph Google_YouTube ["Google & YouTube Music Services"]
         YTPlayer["InnerTube /player\n(visionOS & web_music)"]
@@ -943,7 +943,7 @@ flowchart LR
    - LRCLib API: `https://lrclib.net/api/get` (open line-synced database).
    - lrc.red and Musixmatch endpoints.
 4. **Cloudflare Workers Jam Relay:**
-   - URL: `wss://jam.notmusic.app/jam/{CODE}` (or self-hosted worker address).
+   - URL: `wss://jam.heloop.app/jam/{CODE}` (or self-hosted worker address).
    - Custom WebSocket JSON protocol synchronizing playback timestamps and queue operations.
 5. **Last.fm & Spotify APIs:**
    - Last.fm: `https://ws.audioscrobbler.com/2.0/` via MD5 parameter-signed REST calls.
@@ -954,7 +954,7 @@ flowchart LR
 ## Chapter 10 — Error Handling, Reliability & Diagnostic Architecture
 
 ### 10.1 Error-Handling Strategy & Idioms
-notMusic avoids panics in runtime paths, using idiomatically structured `Result<T, anyhow::Error>` and `Option<T>` returns across all networking, decoding, and parsing modules:
+heloop avoids panics in runtime paths, using idiomatically structured `Result<T, anyhow::Error>` and `Option<T>` returns across all networking, decoding, and parsing modules:
 - **`anyhow::Context`:** Provides context-rich errors in file I/O and network operations without verbose custom boilerplates.
 - **Specialized Sentinel Error Types:**
   - `webmusic::Revoked`: Indicates that Google explicitly revoked the current session [Source: `src/webmusic.rs`, line 53].
@@ -968,10 +968,10 @@ std::panic::set_hook(Box::new(move |info| {
     let thread = std::thread::current();
     let name = thread.name().unwrap_or("unknown");
     log::error!("thread '{name}' panicked: {info}");
-    // Captures complete backtrace and flushes to notmusic.log
+    // Captures complete backtrace and flushes to heloop.log
 }));
 ```
-This guarantees that unhandled worker thread panics write clean stack traces into `notmusic.log` before terminating, allowing deterministic post-mortem diagnosis.
+This guarantees that unhandled worker thread panics write clean stack traces into `heloop.log` before terminating, allowing deterministic post-mortem diagnosis.
 
 ### 10.3 Failure Recovery & Fault-Tolerance Mechanisms
 - **Stream Interruption Self-Healing:** If an audio stream drops due to a broken TCP connection or expired googlevideo URL, `audio.rs` emits `AudioEvent::Interrupted { generation, at, reason }` [Source: `src/audio.rs`, line 50]. The UI captures this event and automatically triggers `Req::Play` resuming from the interrupted offset (`at`), minting a fresh URL without user intervention.
@@ -984,7 +984,7 @@ This guarantees that unhandled worker thread panics write clean stack traces int
 ## Chapter 11 — Security Architecture & Credential Protection
 
 ### 11.1 Threat Model & Attack Surface Analysis
-notMusic interacts with untrusted external web services, downloads remote audio and image assets, and executes YouTube JavaScript challenges. The architecture implements defenses against the following potential threat vectors:
+heloop interacts with untrusted external web services, downloads remote audio and image assets, and executes YouTube JavaScript challenges. The architecture implements defenses against the following potential threat vectors:
 
 ```mermaid
 flowchart TD
@@ -1023,7 +1023,7 @@ The application uses Microsoft Edge WebView2 (`wry`) for interactive login and C
 - Webview user profile directories are scoped under `<data_dir>/webview_login` and `<data_dir>/webview_turnstile`.
 
 ### 11.4 In-Process QuickJS Sandboxing (`src/jsc.rs`)
-To deobfuscate YouTube's cipher signatures, notMusic compiles YouTube's `base.js` into QuickJS bytecode.
+To deobfuscate YouTube's cipher signatures, heloop compiles YouTube's `base.js` into QuickJS bytecode.
 - **Sandbox Boundary:** The `rquickjs::Runtime` and `Context` are initialized without system modules, file I/O capabilities, network sockets, or `eval()` access [Source: `src/jsc.rs`, lines 192–210].
 - The script is treated strictly as pure computational bytecode transforming an input string (`sig` / `n`) into an output string.
 
@@ -1033,7 +1033,7 @@ To deobfuscate YouTube's cipher signatures, notMusic compiles YouTube's `base.js
 
 ### 12.1 Memory Management & Heap Optimization
 1. **Windows SegmentHeap Activation:**
-   `build.rs` embeds an application manifest activating `SegmentHeap` on Windows 10/11 [Source: `NotMusic/build.rs`, lines 20–28]:
+   `build.rs` embeds an application manifest activating `SegmentHeap` on Windows 10/11 [Source: `Heloop/build.rs`, lines 20–28]:
    ```xml
    <windowsSettings>
      <heapType xmlns="http://schemas.microsoft.com/SMI/2020/WindowsSettings">SegmentHeap</heapType>
@@ -1058,7 +1058,7 @@ To deobfuscate YouTube's cipher signatures, notMusic compiles YouTube's `base.js
 | **Deep Link IPC** | Background Thread | Listens on local named pipe / Unix domain socket | `std::sync::OnceLock`, OS pipe blocking |
 
 ### 12.3 Binary Size Optimization
-Release compilation in `Cargo.toml` is tuned for minimal binary size and maximum runtime efficiency [Source: `NotMusic/Cargo.toml`, lines 117–122]:
+Release compilation in `Cargo.toml` is tuned for minimal binary size and maximum runtime efficiency [Source: `Heloop/Cargo.toml`, lines 117–122]:
 - `opt-level = "s"`: Optimizes for binary size while maintaining execution speed.
 - `lto = true`: Link-Time Optimization eliminates unused cross-crate code and inlines hot paths.
 - `codegen-units = 1`: Maximizes LTO optimization scope across the entire binary.
@@ -1067,7 +1067,7 @@ Release compilation in `Cargo.toml` is tuned for minimal binary size and maximum
 
 ### 12.4 Performance Profiles & Battery Modes (PerfMode)
 
-To prevent mobile devices and laptops from excessive battery drain, notMusic integrates an explicit, user-configurable three-tier performance and battery management system [Source: `src/ui/mod.rs`, lines 134–188; `src/ui/pages.rs`, lines 1220–1250]:
+To prevent mobile devices and laptops from excessive battery drain, heloop integrates an explicit, user-configurable three-tier performance and battery management system [Source: `src/ui/mod.rs`, lines 134–188; `src/ui/pages.rs`, lines 1220–1250]:
 
 | Performance Mode | Identifier / Badge | Framerate Target | Graphical Workload & Shaders | Audio Quality Guarantee |
 | :--- | :--- | :--- | :--- | :--- |
@@ -1086,7 +1086,7 @@ To prevent mobile devices and laptops from excessive battery drain, notMusic int
 ## Chapter 13 — Build, Compilation & Deployment Pipelines
 
 ### 13.1 Build Systems & Toolchain Configurations
-notMusic supports cross-platform compilation across Windows, Android, macOS, and Linux:
+heloop supports cross-platform compilation across Windows, Android, macOS, and Linux:
 
 ```mermaid
 flowchart TD
@@ -1099,20 +1099,20 @@ flowchart TD
     end
 
     subgraph Targets ["Compilation Targets"]
-        WinTarget["x86_64-pc-windows-gnu / msvc\n(target/release/notmusic.exe)"]
-        AndroidTarget["aarch64-linux-android\n(target/release/apk/notMusic.apk)"]
-        MacTarget["aarch64-apple-darwin / x86_64\n(notMusic.app / .dmg)"]
+        WinTarget["x86_64-pc-windows-gnu / msvc\n(target/release/heloop.exe)"]
+        AndroidTarget["aarch64-linux-android\n(target/release/apk/heloop.apk)"]
+        MacTarget["aarch64-apple-darwin / x86_64\n(heloop.app / .dmg)"]
         WorkerTarget["wasm32-unknown-unknown\n(Jam Cloudflare Worker)"]
     end
 
     Rustc --> WinTarget
     MinGW --> WinTarget
-    InnoSetup -->|Packages| WinInstaller["notmusic-setup-1.0.0.exe"]
+    InnoSetup -->|Packages| WinInstaller["heloop-setup-1.0.0.exe"]
 
     Rustc --> AndroidTarget
     JavaJDK --> AndroidTarget
     AndroidSDK --> AndroidTarget
-    AndroidTarget -->|Copies to Root| RootAPK["notMusic.apk"]
+    AndroidTarget -->|Copies to Root| RootAPK["heloop.apk"]
 
     Rustc --> WorkerTarget
 ```
@@ -1126,26 +1126,26 @@ On Windows using MinGW-w64 (`w64devkit`), the build environment is initialized v
    - `WINDRES = w64devkit\bin\windres_wrap.exe` (pointing to compiled `windres_wrapper.c`)
    - `LIBRARY_PATH = w64devkit\lib\gcc\x86_64-w64-mingw32\16.2.0;w64devkit\lib`
 2. Invokes Cargo build: `cargo build --release -j 4` [Source: `build_release.ps1`, line 14].
-3. Staging `WebView2Loader.dll`: Automatically locates `WebView2Loader.dll` from `target\release\build\webview2-com-sys-*\out\x64\` and copies it directly alongside `notmusic.exe` [Source: `build_release.ps1`, lines 16–20].
+3. Staging `WebView2Loader.dll`: Automatically locates `WebView2Loader.dll` from `target\release\build\webview2-com-sys-*\out\x64\` and copies it directly alongside `heloop.exe` [Source: `build_release.ps1`, lines 16–20].
 4. Special Path Handling (`windres_wrapper.c`): MinGW's GNU `windres` resource compiler fails when command-line include arguments (`-I`) contain whitespace (such as `hiress projek`). `windres_wrapper.c` intercepts arguments, converts long Windows paths into short 8.3 filenames using `GetShortPathNameW`, and forwards them to `windres.exe` [Source: `windres_wrapper.c`, lines 7–36].
 
-### 13.3 Windows Installer Packaging (`installer/notmusic.iss`)
-The standalone Windows setup wizard is compiled using Inno Setup 6 [Source: `installer/notmusic.iss`, lines 1–77]:
+### 13.3 Windows Installer Packaging (`installer/heloop.iss`)
+The standalone Windows setup wizard is compiled using Inno Setup 6 [Source: `installer/heloop.iss`, lines 1–77]:
 - **App ID:** `{{6E0B7C4A-2D1F-4C8E-9B3A-7F5D1E2A9C40}`
-- **Privilege Model:** `PrivilegesRequired=lowest` allows non-administrative standard user installation into `%LOCALAPPDATA%\Programs\NotMusic` without requiring UAC escalation. An "all-users" override is selectable.
-- **Bundled Files:** `notmusic.exe`, `WebView2Loader.dll`, `README.md`, `LICENSE`.
+- **Privilege Model:** `PrivilegesRequired=lowest` allows non-administrative standard user installation into `%LOCALAPPDATA%\Programs\Heloop` without requiring UAC escalation. An "all-users" override is selectable.
+- **Bundled Files:** `heloop.exe`, `WebView2Loader.dll`, `README.md`, `LICENSE`.
 - **Protocol Registration:** Registers the `ytm-rs://` URL protocol handler under `HKA\Software\Classes\ytm-rs` so browser Jam invite links launch the application directly [Source: lines 66–69].
 
 ### 13.4 Android Release Packaging (`Build-Android-APK.bat`)
 Android compilation is fully automated via `Build-Android-APK.bat` and `apk_runner.bat`:
-1. Configures environment: `JAVA_HOME` pointing to Microsoft OpenJDK 17, `ANDROID_HOME = C:\android-sdk`, and `ANDROID_NDK_ROOT = C:\android-sdk\android-ndk-r26d` [Source: `NotMusic/apk_runner.bat`, lines 2–4].
+1. Configures environment: `JAVA_HOME` pointing to Microsoft OpenJDK 17, `ANDROID_HOME = C:\android-sdk`, and `ANDROID_NDK_ROOT = C:\android-sdk\android-ndk-r26d` [Source: `Heloop/apk_runner.bat`, lines 2–4].
 2. Calls `cargo apk build --release --target aarch64-linux-android --lib` [Source: `Build-Android-APK.bat`, line 6].
-3. `Cargo.toml` metadata specifies Android properties [Source: `NotMusic/Cargo.toml`, lines 17–43]:
-   - Package: `com.notmusic.app`, Application label: `notMusic`
+3. `Cargo.toml` metadata specifies Android properties [Source: `Heloop/Cargo.toml`, lines 17–43]:
+   - Package: `com.heloop.app`, Application label: `heloop`
    - Target SDK: 33 (Android 13), Minimum SDK: 26 (Android 8.0 Oreo)
-   - Signing: Signed with `release.keystore` (alias: `notmusic`)
+   - Signing: Signed with `release.keystore` (alias: `heloop`)
    - Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `WAKE_LOCK`, `FOREGROUND_SERVICE`
-4. The output APK (`target/release/apk/notMusic.apk`) is copied to the project workspace root as `notMusic.apk` (13.4 MB).
+4. The output APK (`target/release/apk/heloop.apk`) is copied to the project workspace root as `heloop.apk` (13.4 MB).
 
 ### 13.5 Cloudflare Workers Jam Relay Deployment (`server/`)
 The relay server in `server/` is deployed to Cloudflare's edge network using Wrangler:
@@ -1165,7 +1165,7 @@ flowchart TD
         W64Devkit["w64devkit/bin/\n(GCC 16.2.0, AR, Windres)"]
         CargoWin["cargo build --release -j 4"]
         DLLStage["WebView2Loader.dll Copy"]
-        ExeOut["target/release/notmusic.exe"]
+        ExeOut["target/release/heloop.exe"]
 
         ScriptRel --> WrapperC
         ScriptRel --> W64Devkit
@@ -1178,9 +1178,9 @@ flowchart TD
         BatchRoot["Build-Android-APK.bat"]
         BatchRun["apk_runner.bat\n(JAVA_HOME, ANDROID_HOME, NDK r26d)"]
         CargoAPK["cargo apk build --release\n--target aarch64-linux-android --lib"]
-        KeyStore["release.keystore\n(Key Alias: notmusic)"]
-        APKOut["target/release/apk/notMusic.apk"]
-        RootCopy["../notMusic.apk (13.4 MB)"]
+        KeyStore["release.keystore\n(Key Alias: heloop)"]
+        APKOut["target/release/apk/heloop.apk"]
+        RootCopy["../heloop.apk (13.4 MB)"]
 
         BatchRoot --> BatchRun
         BatchRun --> CargoAPK
@@ -1197,12 +1197,12 @@ flowchart TD
    - *Solution:* `windres_wrapper.c` is compiled into `windres_wrap.exe`. It intercepts the argument array, calls Windows API `GetShortPathNameW()` to convert paths with spaces into 8.3 short paths (e.g. `C:\Users\Elang\DOCUME~1\HIRESS~1`), and forwards the sanitized arguments to the true `windres.exe` using `_wspawnv()` [Source: `windres_wrapper.c`, lines 7–36].
 3. **Automated Windows Build Scripts:**
    - **`build_check.ps1`:** Configures environment variables (`PATH`, `CC`, `CXX`, `AR`, `WINDRES`, `LIBRARY_PATH`) and executes `cargo check` [Source: `build_check.ps1`, lines 1–14].
-   - **`build_release.ps1`:** Runs `cargo build --release -j 4`, searches `target/release/build/webview2-com-sys-*/out/x64/` for `WebView2Loader.dll`, and copies it adjacent to `notmusic.exe` [Source: `build_release.ps1`, lines 14–20].
-   - **`Run-notMusic.bat`:** Launches `target\release\notmusic.exe` passing through CLI flags (`%*`).
+   - **`build_release.ps1`:** Runs `cargo build --release -j 4`, searches `target/release/build/webview2-com-sys-*/out/x64/` for `WebView2Loader.dll`, and copies it adjacent to `heloop.exe` [Source: `build_release.ps1`, lines 14–20].
+   - **`Run-heloop.bat`:** Launches `target\release\heloop.exe` passing through CLI flags (`%*`).
 4. **Automated Android APK Pipeline:**
-   - **`Build-Android-APK.bat`:** Two-step batch automation compiling a release APK for ARM64 (`aarch64-linux-android`) and copying the final signed artifact to the workspace root as `notMusic.apk` [Source: `Build-Android-APK.bat`, lines 5–15].
+   - **`Build-Android-APK.bat`:** Two-step batch automation compiling a release APK for ARM64 (`aarch64-linux-android`) and copying the final signed artifact to the workspace root as `heloop.apk` [Source: `Build-Android-APK.bat`, lines 5–15].
    - **`apk_runner.bat`:** Sets up Microsoft OpenJDK 17 (`JAVA_HOME`) and Android NDK r26d (`ANDROID_NDK_ROOT`), invoking `cargo apk %*` [Source: `apk_runner.bat`, lines 2–7].
-   - **`release.keystore`:** Pre-generated keystore signing Android release packages with password `notmusic`.
+   - **`release.keystore`:** Pre-generated keystore signing Android release packages with password `heloop`.
 
 ---
 
@@ -1273,7 +1273,7 @@ flowchart TD
 
 ## Chapter 16 — AI-Assisted Codebase Analysis & Diagnostic Reference
 
-This chapter serves as the authoritative, machine-readable engineering specification for future AI coding agents inspecting, auditing, debugging, or extending notMusic.
+This chapter serves as the authoritative, machine-readable engineering specification for future AI coding agents inspecting, auditing, debugging, or extending heloop.
 
 ### 16.1 AI-Oriented Documentation Framework
 When evaluating any component in this codebase, autonomous agents must parse entities through this eleven-point attribute schema:
@@ -1395,7 +1395,7 @@ When evaluating any component in this codebase, autonomous agents must parse ent
 - **Source Location:** `src/lib.rs`, lines 84–175
 - **Purpose:** Native activity entry point for Android APK deployment under `winit`'s `android-native-activity`.
 - **Parameters:** `app: AndroidApp`: Native Android activity handle.
-- **Internal Processing:** Initializes `android_logger`; stores static reference in `ANDROID_APP`; sets up internal data directory (`/data/data/com.notmusic.app/files`); configures `eframe::NativeOptions` with `android_app: Some(app)` and OpenGL ES (`Renderer::Glow`); builds the audio and backend actor pipelines; spawns `eframe::run_native()`.
+- **Internal Processing:** Initializes `android_logger`; stores static reference in `ANDROID_APP`; sets up internal data directory (`/data/data/com.heloop.app/files`); configures `eframe::NativeOptions` with `android_app: Some(app)` and OpenGL ES (`Renderer::Glow`); builds the audio and backend actor pipelines; spawns `eframe::run_native()`.
 
 ---
 
@@ -1403,7 +1403,7 @@ When evaluating any component in this codebase, autonomous agents must parse ent
 
 1. **Thread Separation Invariant:** The audio synthesis thread (`audio.rs`) must NEVER perform blocking network I/O or disk operations. All audio data must be delivered via memory buffers (`stream::Shared` or `StreamReader`). Violating this causes audible playback stuttering and buffer underruns.
 2. **Generation Monotonicity:** Every new track playback or manual seek must increment the `generation` counter (`wanted_gen`). The audio thread and backend must discard any packet or decoder matching an obsolete generation, preventing race conditions where slow network queries overwrite newer user actions.
-3. **Secret Isolation Invariant:** Authentication tokens (`SAPISID`, `__Secure-3PSID`, `sp_dc`) must NEVER be written into `app.ron`, plain JSON files, or diagnostic log files (`notmusic.log`). All secret persistence must pass through `vault.rs`.
+3. **Secret Isolation Invariant:** Authentication tokens (`SAPISID`, `__Secure-3PSID`, `sp_dc`) must NEVER be written into `app.ron`, plain JSON files, or diagnostic log files (`heloop.log`). All secret persistence must pass through `vault.rs`.
 4. **Android Native Activity Boundary:** When compiling for Android (`target_os = "android"`), all code relying on desktop Tao/Wry webviews (`tao`, `wry`), Windows API bindings (`windows`), Discord IPC, or GTK tray icons must be conditionally disabled via `#[cfg(not(target_os = "android"))]`.
 5. **QuickJS Sandboxing Constraint:** The QuickJS runtime must never be initialized with operating system bindings or file system access, preserving complete process isolation against untrusted JavaScript executed during cipher solving.
 
@@ -1426,12 +1426,12 @@ When evaluating any component in this codebase, autonomous agents must parse ent
 
 | Observed Symptom | Responsible Subsystems | Execution Path to Trace | Diagnostic Evidence to Collect | Verified Remediation Steps |
 | :--- | :--- | :--- | :--- | :--- |
-| **Song fails to start; spinner spins indefinitely** | `backend.rs`, `innertube.rs`, `stream.rs` | `Req::Play` $\rightarrow$ `innertube::audio_stream` $\rightarrow$ `StreamReader::read` | Check `notmusic.log` for HTTP 403/429 or "all adaptiveFormats filtered out". | Verify YouTube did not deprecate the visionOS client version; check internet connectivity; verify proxy settings. |
-| **Atmos track plays as silence or distorted buzz** | `dash.rs`, `hires.rs`, `audio.rs` | `dash::fetch` $\rightarrow$ `dash::decode` $\rightarrow$ `filmcraft-ac3` $\rightarrow$ `PcmSource` | Check `notmusic.log` for "the Atmos rendition is too large" or AC-3 decode warnings. | Inspect MPD manifest bandwidth; verify `filmcraft-ac3` sample rate match; fallback to stereo YouTube stream. |
+| **Song fails to start; spinner spins indefinitely** | `backend.rs`, `innertube.rs`, `stream.rs` | `Req::Play` $\rightarrow$ `innertube::audio_stream` $\rightarrow$ `StreamReader::read` | Check `heloop.log` for HTTP 403/429 or "all adaptiveFormats filtered out". | Verify YouTube did not deprecate the visionOS client version; check internet connectivity; verify proxy settings. |
+| **Atmos track plays as silence or distorted buzz** | `dash.rs`, `hires.rs`, `audio.rs` | `dash::fetch` $\rightarrow$ `dash::decode` $\rightarrow$ `filmcraft-ac3` $\rightarrow$ `PcmSource` | Check `heloop.log` for "the Atmos rendition is too large" or AC-3 decode warnings. | Inspect MPD manifest bandwidth; verify `filmcraft-ac3` sample rate match; fallback to stereo YouTube stream. |
 | **User signed out after restarting app** | `vault.rs`, `webmusic.rs` | `webmusic::Session::load` $\rightarrow$ `vault::get` | Check if Windows Credential Manager has entries for `ytm-rs` / `google session`. | Verify chunking boundary logic in `vault.rs`; check whether Windows DPAPI rejected decryption due to domain changes. |
 | **Audio stutters during window drag or resizing** | `audio.rs`, `ui/mod.rs` | `audio::run` $\rightarrow$ Rodio `Sink` $\rightarrow$ CPAL stream | Inspect CPU usage and thread priorities; check if `wake()` is called excessively. | Ensure audio thread is running on independent OS thread; increase output buffer latency via `latency_ms`. |
 | **Lyrics out of sync by several seconds** | `lyrics.rs`, `ui/karaoke.rs` | `lyrics::Client::get` $\rightarrow$ `parse_lrc` / `parse_ttml` | Check active lyric provider in Now Playing options; inspect `[offset:...]` tag. | Use lyric timing adjustment slider in UI; switch provider priority from Better Lyrics to LRCLib or Unison. |
-| **Windows app fails to launch; exits immediately** | `main.rs`, `renderer.rs`, `deeplink.rs` | `main` $\rightarrow$ `deeplink::forward_show` $\rightarrow$ `renderer::init` | Check `notmusic.log` for WGPU adapter panic or named pipe write error. | Check if an existing orphan `notmusic.exe` is running in Task Manager; delete `renderer.ron` to force OpenGL fallback. |
+| **Windows app fails to launch; exits immediately** | `main.rs`, `renderer.rs`, `deeplink.rs` | `main` $\rightarrow$ `deeplink::forward_show` $\rightarrow$ `renderer::init` | Check `heloop.log` for WGPU adapter panic or named pipe write error. | Check if an existing orphan `heloop.exe` is running in Task Manager; delete `renderer.ron` to force OpenGL fallback. |
 
 ---
 
@@ -1450,7 +1450,7 @@ $env:AR = "$devkit\ar.exe"
 $env:WINDRES = "$devkit\windres_wrap.exe"
 $env:LIBRARY_PATH = "$gccLib;$devkitLib;$env:LIBRARY_PATH"
 
-Set-Location "C:\Users\Elang\Documents\hiress projek\NotMusic"
+Set-Location "C:\Users\Elang\Documents\hiress projek\Heloop"
 cargo test --lib
 ```
 
@@ -1469,7 +1469,7 @@ Automated tests (`#[test]`) are distributed across the following verified source
 
 ### 16.7 AI Autonomous Modification Guidelines
 
-When an AI coding agent is tasked with extending, fixing, or refactoring notMusic, the agent MUST strictly follow these principles:
+When an AI coding agent is tasked with extending, fixing, or refactoring heloop, the agent MUST strictly follow these principles:
 
 1. **Mandatory Documentation Verification:** Prior to proposing any architectural change, read the corresponding chapter of this technical paper. Inspect the actual source code file and verified line numbers to ensure implementation reality matches the documentation.
 2. **Preserve Decoupled Boundaries:** Do not introduce synchronous dependencies between the UI layer (`src/ui/`) and the network runtime (`backend.rs`). All communication must remain strictly message-based via `Req` and `Resp` channels.
@@ -1486,9 +1486,9 @@ When an AI coding agent is tasked with extending, fixing, or refactoring notMusi
 - **visionOS Client:** The Apple Vision Pro client identity within YouTube's InnerTube API. Uniquely returns unencrypted, unthrottled streaming URLs that require neither signature deciphering nor Proof-of-Origin (PO) tokens.
 - **PO Token (Proof of Origin):** A cryptographic attestation token generated by Google's BotGuard/WebAssembly challenges, required by YouTube's web player to stream media without being throttled or cut off after 1 MiB.
 - **SegmentHeap:** Modern Windows 10/11 user-mode memory allocator designed to reduce virtual memory footprint and prevent heap fragmentation in long-running processes.
-- **QuickJS:** A lightweight, embeddable JavaScript engine written in C. Embedded in notMusic via `rquickjs` to evaluate YouTube's challenge bytecodes in-process.
+- **QuickJS:** A lightweight, embeddable JavaScript engine written in C. Embedded in heloop via `rquickjs` to evaluate YouTube's challenge bytecodes in-process.
 - **E-AC-3 JOC (Enhanced AC-3 with Joint Object Coding):** The multi-channel spatial audio bitstream used to distribute Dolby Atmos over commercial streaming platforms.
-- **LUFS (Loudness Units relative to Full Scale):** Industry standard loudness measurement (ITU-R BS.1770). YouTube Music targets -14 LUFS; notMusic normalizes tracks relative to this baseline using track `loudness_db`.
+- **LUFS (Loudness Units relative to Full Scale):** Industry standard loudness measurement (ITU-R BS.1770). YouTube Music targets -14 LUFS; heloop normalizes tracks relative to this baseline using track `loudness_db`.
 - **Automix:** An intelligent transition engine that analyzes track BPM, volume envelopes, and lengths to dynamically blend outgoing and incoming audio tracks using smooth polynomial crossfades.
 - **TTML (Timed Text Markup Language):** W3C standard XML format used for precision word-by-word and syllable-by-syllable synchronized subtitles and lyrics.
 - **QRC:** Syllable-timed lyric format originally created by QQ Music, containing millisecond timestamps per syllable and multi-singer metadata tags.
@@ -1498,7 +1498,7 @@ When an AI coding agent is tasked with extending, fixing, or refactoring notMusi
 
 ## Chapter 18 — Final Architecture Summary
 
-**notMusic** represents a masterclass in native client systems engineering. By combining:
+**heloop** represents a masterclass in native client systems engineering. By combining:
 1. **Rust's Fearless Concurrency:** Decoupling a Tokio async network runtime (2 worker threads), an immediate-mode UI thread (running `egui` at 60–144 Hz), and a high-priority hardware audio thread.
 2. **Bypassing Web Player Bloat:** Replacing multi-hundred-megabyte Electron containers with an ~80 MB native executable utilizing `SegmentHeap` and zero-copy memory-mapped fonts.
 3. **Advanced Audio Synthesis:** Combining native InnerTube visionOS stream extraction, QuickJS in-process challenge solving, audiophile lossless addon racing, and software decoding of Dolby Atmos E-AC-3 JOC to stereo PCM.

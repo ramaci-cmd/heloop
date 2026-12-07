@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.notmusic.app'
+    namespace 'com.heloop.app'
     compileSdk 33
 
     defaultConfig {
-        applicationId "com.notmusic.app"
+        applicationId "com.heloop.app"
         minSdk 26
         targetSdk 33
         versionCode 2

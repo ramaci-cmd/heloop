@@ -1,13 +1,13 @@
-# notMusic — MASTER PROJECT DOCUMENTATION & SSOT
+# heloop — MASTER PROJECT DOCUMENTATION & SSOT
 **Comprehensive Reverse-Engineered Architecture, Product Requirements & System Specification**
 
 ---
 
 ## 📌 Document Metadata & Governance
 
-- **Application Identifier:** notMusic (Internal Crate: `notmusic`, Legacy/Protocol: `ytm-rs`)
+- **Application Identifier:** heloop (Internal Crate: `heloop`, Legacy/Protocol: `ytm-rs`)
 - **Version:** `1.0.0` (Internal Build `5`)
-- **Repository:** `https://github.com/fumakill4/notMusic`
+- **Repository:** `https://github.com/fumakill4/heloop`
 - **License:** GNU General Public License v3.0 (`GPL-3.0-only`)
 - **Primary Toolchain:** Rust Edition 2024 (`rustc 1.100.0`, `cargo 1.100.0`), Android Gradle Plugin 9.1.1 + Gradle 9.3.1, MinGW-w64 GCC 16.2.0
 - **Document Role:** **Single Source of Truth (SSOT)** for Human Engineers & Autonomous AI Agents
@@ -15,8 +15,8 @@
   - **Desktop:** Windows 10/11 x86_64 (DirectX/OpenGL/Vulkan), Linux (X11/Wayland), macOS (Metal)
   - **Mobile:** Android 8.0+ (API 26 s/d API 34+), Target Architecture `aarch64-linux-android` (ARM64-v8a)
 - **Primary Build Artifacts:**
-  - Windows: `notmusic.exe` (PE64 GUI Binary)
-  - Android: [`notMusic-release.apk`](file:///c:/Users/Elang/Documents/hiress%20projek/notMusic-release.apk) (27.4 MB, Package `com.notmusic.app`)
+  - Windows: `heloop.exe` (PE64 GUI Binary)
+  - Android: [`heloop-release.apk`](file:///c:/Users/Elang/Documents/hiress%20projek/heloop-release.apk) (27.4 MB, Package `com.heloop.app`)
 
 ---
 
@@ -43,7 +43,7 @@ documentation/
 
 ## 1. Executive Summary & Ringkasan Inti Proyek
 
-**notMusic** adalah klien pemutar musik *native* lintas platform yang diciptakan untuk menggantikan aplikasi pemutar musik modern berbasis web/Electron (seperti YouTube Music Desktop Web Wrapper atau Spotify Desktop) yang boros memori RAM dan boros daya baterai.
+**heloop** adalah klien pemutar musik *native* lintas platform yang diciptakan untuk menggantikan aplikasi pemutar musik modern berbasis web/Electron (seperti YouTube Music Desktop Web Wrapper atau Spotify Desktop) yang boros memori RAM dan boros daya baterai.
 
 Aplikasi ini menggabungkan katalog tak terbatas dari **YouTube Music** dengan kemampuan audio kualitas studio:
 1. **Audiophile Hi-Res Audio Matching:** Secara otomatis mencari dan mencocokkan lagu YouTube ke stream audio resolusi tinggi (*Lossless 24-bit FLAC/ALAC*) dan *Dolby Atmos (E-AC-3 JOC)* dari server addon eksternal.
@@ -74,7 +74,7 @@ graph TD
         BridgeJava["NativeBridge.java (C-ABI Interface)"]
     end
 
-    subgraph Rust_Core ["Rust Native Audio Core (libnotmusic.so)"]
+    subgraph Rust_Core ["Rust Native Audio Core (libheloop.so)"]
         BridgeRust["src/media.rs (JNI Entry Points)"]
         UI_Thread["egui UI Thread (Event Loop)"]
         Audio_Thread["Dedicated CPAL Audio Thread (Rodio + Symphonia)"]
@@ -96,17 +96,17 @@ graph TD
 ```
 
 ### 2.2 Rincian Komponen Android
-1. **`MediaPlaybackService.java` ([`android/app/.../MediaPlaybackService.java`](file:///c:/Users/Elang/Documents/hiress%20projek/android/app/src/main/java/com/notmusic/app/MediaPlaybackService.java)):**
+1. **`MediaPlaybackService.java` ([`android/app/.../MediaPlaybackService.java`](file:///c:/Users/Elang/Documents/hiress%20projek/android/app/src/main/java/com/heloop/app/MediaPlaybackService.java)):**
    - Berjalan sebagai **Android Foreground Service** bertipe `FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK`. Ini mencegah Low Memory Killer (LMK) membunuh aplikasi saat layar mati.
    - Mengelola **Platform MediaSession** bawaan tanpa dependensi AAR eksternal, mengekspos kontrol Play, Pause, Next, Prev, dan SeekTo ke System UI Android.
    - Mendaftarkan listener `AudioFocusChangeListener` untuk menjeda musik otomatis saat panggilan telepon masuk, dan `BecomingNoisyReceiver` untuk menghentikan musik seketika saat earphone dicabut di tempat umum.
-2. **`NativeBridge.java` ([`android/app/.../NativeBridge.java`](file:///c:/Users/Elang/Documents/hiress%20projek/android/app/src/main/java/com/notmusic/app/NativeBridge.java)):**
+2. **`NativeBridge.java` ([`android/app/.../NativeBridge.java`](file:///c:/Users/Elang/Documents/hiress%20projek/android/app/src/main/java/com/heloop/app/NativeBridge.java)):**
    - Jembatan C-ABI non-blocking. Menyalurkan perintah sentuhan layar/Bluetooth dari Java ke Rust dalam waktu $<0{,}01\text{ ms}$, mencegah ANR (*Application Not Responding*).
-3. **Rust JNI Engine ([`NotMusic/src/media.rs`](file:///c:/Users/Elang/Documents/hiress%20projek/NotMusic/src/media.rs)):**
+3. **Rust JNI Engine ([`Heloop/src/media.rs`](file:///c:/Users/Elang/Documents/hiress%20projek/Heloop/src/media.rs)):**
    - Menangkap panggilan JNI Java dan menyalurkannya ke event loop `egui`. Memperbarui metadata lagu (judul, artis, album, durasi, cover art URL) kembali ke Java via `with_jni_env` saat lagu berganti.
-4. **Optimasi Baterai & Layar Mati ([`NotMusic/src/ui/mod.rs`](file:///c:/Users/Elang/Documents/hiress%20projek/NotMusic/src/ui/mod.rs)):**
+4. **Optimasi Baterai & Layar Mati ([`Heloop/src/ui/mod.rs`](file:///c:/Users/Elang/Documents/hiress%20projek/Heloop/src/ui/mod.rs)):**
    - Mengintegrasikan deteksi fokus Android: saat layar smartphone mati atau aplikasi berada di latar belakang, interval evaluasi render loop `egui` diturunkan drastis dari 16 ms (60 FPS) ke mode deep idle (1.000 ms saat lagu berputar dan 4.000 ms saat jeda), menghasilkan konsumsi daya GPU mendekati nol.
-5. **Texture Budget Adaptif ([`NotMusic/src/images.rs`](file:///c:/Users/Elang/Documents/hiress%20projek/NotMusic/src/images.rs)):**
+5. **Texture Budget Adaptif ([`Heloop/src/images.rs`](file:///c:/Users/Elang/Documents/hiress%20projek/Heloop/src/images.rs)):**
    - Batas memori VRAM texture cover di Android dibatasi pada 32 MB (dibandingkan 64 MB pada desktop), dengan LRU eviction otomatis dan konkurensi unduhan dibatasi maksimal 3 worker untuk mencegah lonjakan RAM pada perangkat entry-level.
 
 ---
@@ -116,9 +116,9 @@ graph TD
 Ketika AI lain di masa depan membaca proyek ini untuk melakukan refactoring, debugging, atau penambahan fitur, **Hierarki Kebenaran** berikut berlaku secara mutlak:
 
 1. **Current Application Source Code:**
-   Implementasi Rust aktual di [`NotMusic/src/`](file:///c:/Users/Elang/Documents/hiress%20projek/NotMusic/src/) dan Java di [`android/app/src/main/java/`](file:///c:/Users/Elang/Documents/hiress%20projek/android/app/src/main/java/).
+   Implementasi Rust aktual di [`Heloop/src/`](file:///c:/Users/Elang/Documents/hiress%20projek/Heloop/src/) dan Java di [`android/app/src/main/java/`](file:///c:/Users/Elang/Documents/hiress%20projek/android/app/src/main/java/).
 2. **Configuration & Build Pipeline Files:**
-   [`NotMusic/Cargo.toml`](file:///c:/Users/Elang/Documents/hiress%20projek/NotMusic/Cargo.toml), [`android/app/src/main/AndroidManifest.xml`](file:///c:/Users/Elang/Documents/hiress%20projek/android/app/src/main/AndroidManifest.xml), dan skrip build.
+   [`Heloop/Cargo.toml`](file:///c:/Users/Elang/Documents/hiress%20projek/Heloop/Cargo.toml), [`android/app/src/main/AndroidManifest.xml`](file:///c:/Users/Elang/Documents/hiress%20projek/android/app/src/main/AndroidManifest.xml), dan skrip build.
 3. **Automated Unit & Integration Tests:**
    Suite 158 automated tests (`cargo test --lib`).
 4. **Dokumentasi Teknis Ini & Suite `documentation/`:**
@@ -130,7 +130,7 @@ Ketika AI lain di masa depan membaca proyek ini untuk melakukan refactoring, deb
 
 ## 4. Matriks Protokol Verifikasi Perangkat Fisik Android
 
-Meskipun berkas APK rilis [`notMusic-release.apk`](file:///c:/Users/Elang/Documents/hiress%20projek/notMusic-release.apk) (27.4 MB) telah terkompilasi sukses dengan DEX yang tervalidasi penuh (`dexdump`), status kesiapan produksi untuk background audio tetap ditandai **`[NEEDS VERIFICATION]`** hingga diuji pada perangkat Android fisik nyata sesuai protokol berikut:
+Meskipun berkas APK rilis [`heloop-release.apk`](file:///c:/Users/Elang/Documents/hiress%20projek/heloop-release.apk) (27.4 MB) telah terkompilasi sukses dengan DEX yang tervalidasi penuh (`dexdump`), status kesiapan produksi untuk background audio tetap ditandai **`[NEEDS VERIFICATION]`** hingga diuji pada perangkat Android fisik nyata sesuai protokol berikut:
 
 | No | Skenario Pengujian | Hasil yang Diharapkan | Status Saat Ini |
 | :---: | :--- | :--- | :---: |

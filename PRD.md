@@ -1,9 +1,9 @@
-# notMusic: Spotify Edition — Single Source of Truth Product Requirements Document (PRD)
+# heloop: Spotify Edition — Single Source of Truth Product Requirements Document (PRD)
 
 ## 1. Product Overview & Strategic Vision
 
 ### 1.1 Product Name & Description
-**notMusic (Spotify Edition)** is a native, ultra-responsive, privacy-respecting client for Spotify, developed primarily for Android (API 26–34+, ARM64-v8a) with cross-platform desktop operational parity (Windows, Linux, macOS). It combines a high-performance native Rust core running on `eframe`/`egui` with official Spotify platform integration (OAuth 2.0 PKCE + Spotify Web API + Android Spotify App Remote SDK IPC / Connect Web API fallback).
+**heloop (Spotify Edition)** is a native, ultra-responsive, privacy-respecting client for Spotify, developed primarily for Android (API 26–34+, ARM64-v8a) with cross-platform desktop operational parity (Windows, Linux, macOS). It combines a high-performance native Rust core running on `eframe`/`egui` with official Spotify platform integration (OAuth 2.0 PKCE + Spotify Web API + Android Spotify App Remote SDK IPC / Connect Web API fallback).
 
 ### 1.2 Problem Statement & Motivation
 Existing music players frequently suffer from:
@@ -30,7 +30,7 @@ Existing music players frequently suffer from:
   1. User triggers login in `Settings -> Account`.
   2. Native Android Custom Tabs / system browser opens `https://accounts.spotify.com/authorize`.
   3. User approves requested scopes (`user-read-private`, `user-read-playback-state`, `user-modify-playback-state`, `user-library-read`, `user-library-modify`, `playlist-read-private`, etc.).
-  4. Redirection to `notmusic://callback` deep link.
+  4. Redirection to `heloop://callback` deep link.
   5. `AuthCallbackActivity` intercepts intent, delivers parameters across JNI to Rust `crate::spotify::auth::on_auth_callback`.
   6. Backend exchanges authorization code for `access_token` and `refresh_token`, persisting encrypted credentials into OS secure vault (`crate::vault`). Proactive token refresh occurs automatically before token expiration.
 
@@ -54,7 +54,7 @@ Existing music players frequently suffer from:
 - **Capabilities:**
   - Liked Songs: Fetch and cache `/me/tracks` with optimistic instant like/unlike toggles.
   - User Playlists: List public, private, and followed playlists from `/me/playlists`.
-  - Offline local metadata caching in `~/.notmusic` / Android app private internal storage.
+  - Offline local metadata caching in `~/.heloop` / Android app private internal storage.
 
 ### FR-05: Playback Control & State Synchronization
 - **ID:** FR-05

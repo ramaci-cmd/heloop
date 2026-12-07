@@ -1,7 +1,7 @@
 //! File logging on every platform, for reports that come in after the fact.
 //!
-//! The app writes `notmusic.log` beside its settings (see `data_dir`), keeping the
-//! previous run as `notmusic.prev.log` — the run that crashed is the interesting one,
+//! The app writes `heloop.log` beside its settings (see `data_dir`), keeping the
+//! previous run as `heloop.prev.log` — the run that crashed is the interesting one,
 //! and it must survive the relaunch. Warnings and errors land there from every part
 //! of the app, panics included, so a silent "it just disappeared" report comes with
 //! evidence. The sign-in webview children log to their own file, since they are
@@ -23,7 +23,7 @@ enum Kind {
     Dev(PathBuf),
 }
 
-/// Log to `dir/notmusic.log`, with the last run kept beside it as `.prev.log`.
+/// Log to `dir/heloop.log`, with the last run kept beside it as `.prev.log`.
 pub fn init(dir: &Path) {
     // Dev hook: YTM_LOG=<path> logs there (test runs beside a running copy).
     if let Some(path) = std::env::var_os("YTM_LOG") {
@@ -33,7 +33,7 @@ pub fn init(dir: &Path) {
     }
 }
 
-/// Log to `dir/notmusic-<tag>.log` (appended across runs), for a child process.
+/// Log to `dir/heloop-<tag>.log` (appended across runs), for a child process.
 pub fn init_child(dir: &Path, tag: &'static str) {
     setup(dir, Kind::Child(tag));
 }
@@ -43,11 +43,11 @@ fn setup(dir: &Path, kind: Kind) {
     let (file, path_note) = match &kind {
         Kind::Main => {
             let _ = std::fs::create_dir_all(dir);
-            let path = dir.join("notmusic.log");
+            let path = dir.join("heloop.log");
             // The last run's log too: reopening the app after a problem would otherwise
             // wipe it. Held open by nobody (single instance) — but a copy frozen from an
             // earlier crash may still have it, and then this run simply starts fresh.
-            let _ = std::fs::rename(&path, dir.join("notmusic.prev.log"));
+            let _ = std::fs::rename(&path, dir.join("heloop.prev.log"));
             match std::fs::File::create(&path) {
                 Ok(f) => (Some(f), path.display().to_string()),
                 Err(e) => (None, format!("nowhere (couldn't create {}: {e})", path.display())),
@@ -55,7 +55,7 @@ fn setup(dir: &Path, kind: Kind) {
         }
         Kind::Child(tag) => {
             let _ = std::fs::create_dir_all(dir);
-            let path = dir.join(format!("notmusic-{tag}.log"));
+            let path = dir.join(format!("heloop-{tag}.log"));
             match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
                 Ok(f) => (Some(f), path.display().to_string()),
                 Err(e) => (None, format!("nowhere (couldn't open {}: {e})", path.display())),
@@ -68,8 +68,8 @@ fn setup(dir: &Path, kind: Kind) {
     };
 
     let mut builder = env_logger::Builder::from_env(
-        // A test build can be made more talkative: YTM_DEFAULT_LOG=warn,notmusic=debug cargo build.
-        env_logger::Env::default().default_filter_or(option_env!("YTM_DEFAULT_LOG").unwrap_or("warn,notmusic=info")),
+        // A test build can be made more talkative: YTM_DEFAULT_LOG=warn,heloop=debug cargo build.
+        env_logger::Env::default().default_filter_or(option_env!("YTM_DEFAULT_LOG").unwrap_or("warn,heloop=info")),
     );
     match file {
         // Debug builds echo to the terminal as well (`cargo run` still talks); release
@@ -93,7 +93,7 @@ fn setup(dir: &Path, kind: Kind) {
 
     let args: Vec<String> = std::env::args().collect();
     log::info!(
-        "=== notMusic {} ({}/{}) ===",
+        "=== heloop {} ({}/{}) ===",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH
@@ -123,7 +123,7 @@ impl Write for Tee {
                 // Never take the logger down with the file: say it once on stderr.
                 if !self.complained {
                     self.complained = true;
-                    let _ = std::io::stderr().write_all(format!("notmusic: log file write failed: {e}\n").as_bytes());
+                    let _ = std::io::stderr().write_all(format!("heloop: log file write failed: {e}\n").as_bytes());
                 }
             }
         }

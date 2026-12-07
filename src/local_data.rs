@@ -482,7 +482,7 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             let path = std::env::current_dir().unwrap().join(format!(
-                ".notmusic-local-store-test-{}-{}",
+                ".heloop-local-store-test-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

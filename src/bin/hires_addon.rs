@@ -1,4 +1,4 @@
-//! Standalone Hi-Res Addon Gateway for notMusic (Confih-style architecture).
+//! Standalone Hi-Res Addon Gateway for heloop (Confih-style architecture).
 //!
 //! Endpoints:
 //!   - `GET /`                   Live Health & Stats Dashboard (zero 3rd-party scripts)
@@ -27,7 +27,7 @@ fn main() {
 async fn main() -> anyhow::Result<()> {
     let addr = std::env::var("HIRES_ADDON_ADDR").unwrap_or_else(|_| "127.0.0.1:8788".into());
     let state = std::sync::Arc::new(server::State::from_env());
-    println!("notMusic Hi-Res Gateway listening on http://{addr}");
+    println!("heloop Hi-Res Gateway listening on http://{addr}");
     println!(
         "Pools: qobuz_nodes={}, tidal_nodes={}, upstream_addons={}",
         state.qobuz.as_ref().map_or(0, |q| q.tokens.len()),
@@ -53,7 +53,7 @@ mod server {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::{TcpListener, TcpStream};
 
-    const UA: &str = concat!("notMusic/v", env!("CARGO_PKG_VERSION"));
+    const UA: &str = concat!("heloop/v", env!("CARGO_PKG_VERSION"));
     const MAX_PLAY_EVENTS: usize = 100;
     const MAX_INCIDENTS: usize = 30;
     const MAX_ART_ITEMS: usize = 256;
@@ -466,8 +466,8 @@ mod server {
 
     pub fn manifest_json() -> Value {
         json!({
-            "id": "dev.notmusic.hires-gateway",
-            "name": "notMusic Hi-Res Gateway",
+            "id": "dev.heloop.hires-gateway",
+            "name": "heloop Hi-Res Gateway",
             "version": env!("CARGO_PKG_VERSION"),
             "resources": ["search", "stream"],
             "settings": [
@@ -504,7 +504,7 @@ mod server {
 
     fn render_dashboard(state: &State, about: bool) -> String {
         let stats = serde_json::to_string_pretty(&public_stats_json(state)).unwrap_or_default();
-        let title = if about { "About — notMusic Hi-Res Gateway" } else { "notMusic Hi-Res Gateway" };
+        let title = if about { "About — heloop Hi-Res Gateway" } else { "heloop Hi-Res Gateway" };
         format!(
             "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title>\
             <style>body{{font-family:system-ui,sans-serif;background:#111;color:#eee;max-width:780px;margin:40px auto;padding:0 16px}}\
@@ -518,7 +518,7 @@ mod server {
     fn render_plays(state: &State) -> String {
         let plays = serde_json::to_string_pretty(&plays_json(state)).unwrap_or_default();
         format!(
-            "<!doctype html><html><head><meta charset=\"utf-8\"><title>Live Plays — notMusic Gateway</title>\
+            "<!doctype html><html><head><meta charset=\"utf-8\"><title>Live Plays — heloop Gateway</title>\
             <style>body{{font-family:system-ui,sans-serif;background:#111;color:#eee;max-width:780px;margin:40px auto;padding:0 16px}}\
             pre{{background:#1c1c1e;padding:16px;border-radius:8px;overflow:auto}}a{{color:#ff4d79}}</style></head>\
             <body><h1>Live Plays Feed (Minute-Rounded)</h1><p><a href=\"/\">Health</a> · <a href=\"/api/plays\">JSON</a></p>\
@@ -792,7 +792,7 @@ mod server {
         #[test]
         fn manifest_matches_client_contract() {
             let m = manifest_json();
-            assert_eq!(m["id"], "dev.notmusic.hires-gateway");
+            assert_eq!(m["id"], "dev.heloop.hires-gateway");
             assert_eq!(m["resources"], json!(["search", "stream"]));
         }
 

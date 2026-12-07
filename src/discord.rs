@@ -23,7 +23,7 @@ use tokio_tungstenite::tungstenite::Message;
 const CLIENT_ID: &str = "1521756469433991299";
 
 /// The name the profile card shows, in place of the Discord app's registered name.
-const APP_NAME: &str = "notMusic";
+const APP_NAME: &str = "heloop";
 
 const GATEWAY_URL: &str = "wss://gateway.discord.gg/?v=10&encoding=json";
 const VAULT: &str = "discord";

@@ -827,7 +827,7 @@ fn stat_row(ui: &mut Ui, stats: &[(String, &str, bool)], accent: Color32) {
     });
 }
 
-/// Column positions of the song list: number, Spotify, arrow, notMusic, status.
+/// Column positions of the song list: number, Spotify, arrow, heloop, status.
 fn columns(rect: Rect) -> (f32, f32, f32, f32, f32) {
     let status_w = 140.0;
     let num = rect.left() + 8.0;
@@ -849,7 +849,7 @@ fn list_header(ui: &mut Ui) {
         return;
     }
     let (num, sp, _, yt, status) = columns(rect);
-    for (x, t) in [(num, "#"), (sp, "ON SPOTIFY"), (yt, "ON NOTMUSIC"), (status, "STATUS")] {
+    for (x, t) in [(num, "#"), (sp, "ON SPOTIFY"), (yt, "ON HELOOP"), (status, "STATUS")] {
         ui.painter().text(pos2(x, rect.center().y), Align2::LEFT_CENTER, t, f.clone(), c);
     }
 }

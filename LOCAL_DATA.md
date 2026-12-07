@@ -1,6 +1,6 @@
 # Local data and provider boundaries
 
-NotMusic uses provider-owned APIs for remote catalog, account profile, library, playlists and personalized feeds. It does not create a cloud music database. Spotify catalog/control operations remain separate from audio streaming; a Spotify API track is not treated as a locally playable stream.
+Heloop uses provider-owned APIs for remote catalog, account profile, library, playlists and personalized feeds. It does not create a cloud music database. Spotify catalog/control operations remain separate from audio streaming; a Spotify API track is not treated as a locally playable stream.
 
 ## Local provider-neutral store
 

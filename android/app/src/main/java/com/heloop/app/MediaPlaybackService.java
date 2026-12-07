@@ -1,4 +1,4 @@
-package com.notmusic.app;
+package com.heloop.app;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -21,15 +21,15 @@ import android.os.IBinder;
 import android.util.Log;
 
 public class MediaPlaybackService extends Service {
-    private static final String TAG = "notMusic:Service";
-    private static final String CHANNEL_ID = "notmusic_playback_channel";
+    private static final String TAG = "heloop:Service";
+    private static final String CHANNEL_ID = "heloop_playback_channel";
     private static final int NOTIFICATION_ID = 1001;
 
-    public static final String ACTION_PLAY = "com.notmusic.app.ACTION_PLAY";
-    public static final String ACTION_PAUSE = "com.notmusic.app.ACTION_PAUSE";
-    public static final String ACTION_NEXT = "com.notmusic.app.ACTION_NEXT";
-    public static final String ACTION_PREV = "com.notmusic.app.ACTION_PREV";
-    public static final String ACTION_STOP = "com.notmusic.app.ACTION_STOP";
+    public static final String ACTION_PLAY = "com.heloop.app.ACTION_PLAY";
+    public static final String ACTION_PAUSE = "com.heloop.app.ACTION_PAUSE";
+    public static final String ACTION_NEXT = "com.heloop.app.ACTION_NEXT";
+    public static final String ACTION_PREV = "com.heloop.app.ACTION_PREV";
+    public static final String ACTION_STOP = "com.heloop.app.ACTION_STOP";
 
     private static volatile MediaPlaybackService sInstance;
 
@@ -112,7 +112,7 @@ public class MediaPlaybackService extends Service {
     }
 
     private void initMediaSession() {
-        mMediaSession = new MediaSession(this, "notMusicSession");
+        mMediaSession = new MediaSession(this, "heloopSession");
         mMediaSession.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         mMediaSession.setCallback(new MediaSession.Callback() {
             @Override

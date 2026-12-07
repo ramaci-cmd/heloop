@@ -1,8 +1,8 @@
-# notMusic: Spotify Edition — UI/UX & Responsive Interaction Specification
+# heloop: Spotify Edition — UI/UX & Responsive Interaction Specification
 
 ## 1. Design Philosophy: Content-First Immersion
 
-The user interface of notMusic is designed around three foundational principles:
+The user interface of heloop is designed around three foundational principles:
 1. **The Artwork is the Hero:** Surfaces are dominated by album artwork palettes with dynamic color extraction, soft blur backdrops, and crisp typographic hierarchy.
 2. **Zero Distraction:** Unnecessary navigation chrome, banners, algorithm carousels, and social feeds are removed in favor of direct music access.
 3. **Fluid Microinteractions:** Every click, tap, seekbar drag, and panel transition responds with immediate kinetic feedback.

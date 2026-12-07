@@ -1,4 +1,4 @@
-# notMusic — Android Device Test Report
+# heloop — Android Device Test Report
 
 ## Status Ringkasan
 
@@ -7,7 +7,7 @@
 | **Fitur** | Android Background Audio Playback & MediaSession |
 | **Arsitektur** | Arsitektur B (Custom MediaPlaybackService + Platform MediaSession + Rust JNI Bridge) |
 | **Status Produksi** | **BLOCKED (Menunggu Pengujian Perangkat Fisik)** |
-| **Build Artifact** | [`notMusic-release.apk`](file:///c:/Users/Elang/Documents/hiress%20projek/notMusic-release.apk) (27.4 MB) |
+| **Build Artifact** | [`heloop-release.apk`](file:///c:/Users/Elang/Documents/hiress%20projek/heloop-release.apk) (27.4 MB) |
 | **Pemeriksaan Kompiler & DEX** | ✅ **LULUS PENUH (0 Error)** |
 | **Suite Unit Test Rust** | ✅ **158 passed; 0 failed; 25 ignored** |
 
@@ -39,7 +39,7 @@ Pengujian harus dijalankan pada perangkat Android fisik (disarankan menguji mini
 | **7** | **Audio Focus Interruption (Panggilan Telepon)** | Lakukan panggilan telepon ke perangkat saat musik sedang berputar. | Musik otomatis pause saat nada dering masuk, dan resume setelah panggilan selesai. | ⏳ PENDING |
 | **8** | **Network Interruption & Stream Cancellation** | Saat memutar stream, aktifkan Airplane Mode atau putus WiFi, lalu skip beberapa track secara cepat. | Generation guard mencegah crash, worker unduhan lama dibatalkan tanpa ANR. | ⏳ PENDING |
 | **9** | **Service Teardown & Clean Exit** | Tekan tombol Stop pada notifikasi atau geser tutup notifikasi saat paused. | Service berhenti bersih (`stopSelf`), wake lock dilepas, tidak ada stuck notification. | ⏳ PENDING |
-| **10** | **Zero Duplicate Engine Verification** | Dengarkan kualitas audio dan periksa logcat `notMusic`. | Tidak ada audio ganda, tidak ada gema, output decoding sepenuhnya murni dari Rust CPAL. | ⏳ PENDING |
+| **10** | **Zero Duplicate Engine Verification** | Dengarkan kualitas audio dan periksa logcat `heloop`. | Tidak ada audio ganda, tidak ada gema, output decoding sepenuhnya murni dari Rust CPAL. | ⏳ PENDING |
 
 ---
 
@@ -50,12 +50,12 @@ Untuk menguji langsung pada perangkat fisik Anda:
 1. **Pasang APK ke Smartphone:**
    - Sambungkan smartphone Android Anda via kabel USB dengan opsi **USB Debugging** aktif, lalu jalankan:
      ```cmd
-     "C:\android-sdk\platform-tools\adb.exe" install -r "c:\Users\Elang\Documents\hiress projek\notMusic-release.apk"
+     "C:\android-sdk\platform-tools\adb.exe" install -r "c:\Users\Elang\Documents\hiress projek\heloop-release.apk"
      ```
-   - *Atau*, salin file `notMusic-release.apk` ke penyimpanan ponsel Anda dan pasang melalui file manager perangkat.
+   - *Atau*, salin file `heloop-release.apk` ke penyimpanan ponsel Anda dan pasang melalui file manager perangkat.
 2. **Jalankan Pemantauan Logcat:**
    ```cmd
-   "C:\android-sdk\platform-tools\adb.exe" logcat -s notMusic notMusic:Service notMusic:Bridge
+   "C:\android-sdk\platform-tools\adb.exe" logcat -s heloop heloop:Service heloop:Bridge
    ```
 3. **Catat Hasil Pengujian:**
    Setelah menyelesaikan 10 skenario di atas, catat:

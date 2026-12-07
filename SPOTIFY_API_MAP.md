@@ -1,4 +1,4 @@
-# notMusic: Spotify Edition — Spotify API Mapping & Technical Reference
+# heloop: Spotify Edition — Spotify API Mapping & Technical Reference
 
 ## 1. Domain Object & Endpoint Mapping
 

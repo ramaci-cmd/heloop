@@ -27,7 +27,7 @@ const REPOSITORY: &str = "https://api.github.com/repos/ramaci-cmd/heloop";
 const LATEST: &str = "https://api.github.com/repos/ramaci-cmd/heloop/releases/latest";
 const ALL_RELEASES: &str = "https://api.github.com/repos/ramaci-cmd/heloop/releases";
 const BY_TAG: &str = "https://api.github.com/repos/ramaci-cmd/heloop/releases/tags/v";
-pub const RELEASES: &str = "https://github.com/fumakill4/notMusic/releases";
+pub const RELEASES: &str = "https://github.com/fumakill4/heloop/releases";
 
 /// Release notes by version: `None` while fetching or when there are none.
 type Notes = Arc<Mutex<std::collections::HashMap<String, Option<String>>>>;
@@ -40,7 +40,7 @@ pub enum State {
     /// The configured release feed was unavailable; a later check may succeed.
     Unavailable,
     Downloading { version: String, percent: u8 },
-    /// `installer` is the setup exe, or for the portable build the new notMusic executable.
+    /// `installer` is the setup exe, or for the portable build the new heloop executable.
     Ready { version: String, installer: PathBuf },
     Failed(String),
 }
@@ -85,7 +85,7 @@ fn asset_name(version: &str) -> String {
     let arch = std::env::consts::ARCH;
     if cfg!(target_os = "linux") {
         let kind = if portable { "portable-" } else { "" };
-        return format!("notmusic-{kind}{version}-linux-{arch}.tar.gz");
+        return format!("heloop-{kind}{version}-linux-{arch}.tar.gz");
     }
     // ARM64 Windows builds have their own assets; x64 keeps the original names.
     let (suffix, setup) = if cfg!(target_os = "macos") {
@@ -94,11 +94,11 @@ fn asset_name(version: &str) -> String {
         (if cfg!(target_arch = "aarch64") { "-arm64" } else { "" }.to_owned(), "exe")
     };
     if portable {
-        format!("notmusic-portable-{version}{suffix}.zip")
+        format!("heloop-portable-{version}{suffix}.zip")
     } else if cfg!(target_os = "macos") {
-        format!("NotMusic-v{version}{suffix}.{setup}")
+        format!("Heloop-v{version}{suffix}.{setup}")
     } else {
-        format!("notmusic-setup-{version}{suffix}.{setup}")
+        format!("heloop-setup-{version}{suffix}.{setup}")
     }
 }
 
@@ -426,7 +426,7 @@ fn replace_binary(new: &Path, exe: &Path, relaunch: bool) {
 #[cfg(target_os = "macos")]
 fn replace_bundle(new: &Path, app: &Path, relaunch: bool) {
     let parent = app.parent().unwrap_or(Path::new("/"));
-    let (tmp, old) = (parent.join(".NotMusic.app.new"), parent.join(".NotMusic.app.old"));
+    let (tmp, old) = (parent.join(".Heloop.app.new"), parent.join(".Heloop.app.old"));
     if std::env::var_os("YTM_UPDATE_DRYRUN").is_some() {
         log::info!("update (dry run): {} in place of {}", new.display(), app.display());
         return;
@@ -464,9 +464,9 @@ fn open_dmg(dmg: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(&mnt)?;
     let attached = std::process::Command::new("hdiutil").args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-quiet", "-mountpoint"]).arg(&mnt).arg(dmg).status()?;
     anyhow::ensure!(attached.success(), "couldn't open {}", dmg.display());
-    let copied = std::process::Command::new("ditto").arg(mnt.join("NotMusic.app")).arg(dir.join("NotMusic.app")).status();
+    let copied = std::process::Command::new("ditto").arg(mnt.join("Heloop.app")).arg(dir.join("Heloop.app")).status();
     let _ = std::process::Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mnt).status();
-    let exe = dir.join("NotMusic.app/Contents/MacOS/notmusic");
+    let exe = dir.join("Heloop.app/Contents/MacOS/heloop");
     anyhow::ensure!(copied.is_ok_and(|s| s.success()) && exe.exists(), "couldn't copy the app out of {}", dmg.display());
     Ok(exe)
 }
@@ -492,14 +492,14 @@ fn unzip_exe(zip: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     }
     let status = cmd.status()?;
     #[cfg(windows)]
-    let exe = dir.join("notmusic.exe");
+    let exe = dir.join("heloop.exe");
     // Everything is in one top-level folder: the binary, or on macOS the app bundle.
     #[cfg(not(windows))]
     let exe = std::fs::read_dir(dir)?
         .flatten()
-        .flat_map(|e| [e.path().join("notmusic"), e.path().join("NotMusic.app/Contents/MacOS/notmusic")])
+        .flat_map(|e| [e.path().join("heloop"), e.path().join("Heloop.app/Contents/MacOS/heloop")])
         .find(|p| p.is_file())
-        .unwrap_or_else(|| dir.join("notmusic"));
+        .unwrap_or_else(|| dir.join("heloop"));
     anyhow::ensure!(status.success() && exe.exists(), "couldn't unpack {}", zip.display());
     Ok(exe)
 }
@@ -526,7 +526,7 @@ fn run_detached(script: &str) {
 }
 
 fn client() -> anyhow::Result<reqwest::Client> {
-    Ok(crate::proxy::apply(reqwest::Client::builder()).user_agent(concat!("notMusic/", env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).read_timeout(std::time::Duration::from_secs(30)).build()?)
+    Ok(crate::proxy::apply(reqwest::Client::builder()).user_agent(concat!("heloop/", env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).read_timeout(std::time::Duration::from_secs(30)).build()?)
 }
 
 #[cfg(test)]
