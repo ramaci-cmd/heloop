@@ -27,7 +27,7 @@ const REPOSITORY: &str = "https://api.github.com/repos/ramaci-cmd/heloop";
 const LATEST: &str = "https://api.github.com/repos/ramaci-cmd/heloop/releases/latest";
 const ALL_RELEASES: &str = "https://api.github.com/repos/ramaci-cmd/heloop/releases";
 const BY_TAG: &str = "https://api.github.com/repos/ramaci-cmd/heloop/releases/tags/v";
-pub const RELEASES: &str = "https://github.com/fumakill4/heloop/releases";
+pub const RELEASES: &str = "https://github.com/ramaci-cmd/heloop/releases";
 
 /// Release notes by version: `None` while fetching or when there are none.
 type Notes = Arc<Mutex<std::collections::HashMap<String, Option<String>>>>;

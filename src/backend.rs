@@ -1317,6 +1317,7 @@ impl Backend {
                     if spotify_logged_in {
                         let pf = self.spotify_pathfinder().await;
                         let sp_fut = async {
+                            let mut pf_cards: Option<Result<Vec<Card>, String>> = None;
                             if let Some(pf) = pf {
                                 let acc = pf.account().await;
                                 let cards: Result<Vec<Card>, String> = acc
@@ -1329,7 +1330,7 @@ impl Backend {
                                                     subtitle: if entry.owner.is_empty() {
                                                         "Spotify Playlist".to_owned()
                                                     } else {
-                                                        format!("Playlist • {}", entry.owner)
+                                                        format!("Spotify • {}", entry.owner)
                                                     },
                                                     links: Vec::new(),
                                                     thumbs: entry
@@ -1345,21 +1346,35 @@ impl Backend {
                                             .collect()
                                     })
                                     .map_err(|e| e.to_string());
-                                (cards, Ok(Vec::new()))
-                            } else {
-                                let mut client = self.spotify.write().await;
-                                let pl = client
+                                pf_cards = Some(cards);
+                            }
+                            let need_web_api_pl = match &pf_cards {
+                                Some(Ok(cards)) if !cards.is_empty() => false,
+                                _ => true,
+                            };
+                            if !need_web_api_pl {
+                                return (pf_cards.unwrap(), Ok(Vec::new()));
+                            }
+                            let mut client = self.spotify.write().await;
+                            let pl = if client.is_logged_in() {
+                                client
                                     .get_user_playlists(50, 0)
                                     .await
                                     .map(|p| p.items.into_iter().map(|pl| pl.to_card()).collect())
-                                    .map_err(|e| e.to_string());
-                                let al = client
+                                    .map_err(|e| e.to_string())
+                            } else {
+                                pf_cards.unwrap_or_else(|| Ok(Vec::new()))
+                            };
+                            let al = if client.is_logged_in() {
+                                client
                                     .get_saved_albums(50, 0)
                                     .await
                                     .map(|p| p.items.into_iter().map(|a| a.album.to_card()).collect())
-                                    .map_err(|e| e.to_string());
-                                (pl, al)
-                            }
+                                    .map_err(|e| e.to_string())
+                            } else {
+                                Ok(Vec::new())
+                            };
+                            (pl, al)
                         };
                         let ytm_fut = async {
                             if me { self.library().await.ok() } else { None }

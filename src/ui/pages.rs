@@ -1461,22 +1461,22 @@ fn settings_body(app: &mut App, ui: &mut Ui) {
                 |ui| {
                     ui.label(egui::RichText::new(format!("heloop v{} (build {})", crate::update::current_version(), crate::BUILD_NUMBER)).color(theme::text_dim()).size(12.0));
                     ui.add_space(12.0);
-                    ui.hyperlink_to("GitHub", "https://github.com/fumakill4/heloop");
+                    ui.hyperlink_to("GitHub", "https://github.com/ramaci-cmd/heloop");
                     ui.add_space(8.0);
-                    ui.hyperlink_to("Developer", "https://github.com/fumakill4");
+                    ui.hyperlink_to("Developer", "https://github.com/ramaci-cmd");
                 },
             );
         } else {
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new(format!("heloop v{} (build {})", crate::update::current_version(), crate::BUILD_NUMBER)).color(theme::text_dim()).size(12.0));
-                ui.hyperlink_to("GitHub", "https://github.com/fumakill4/heloop");
-                ui.hyperlink_to("Developer", "https://github.com/fumakill4");
+                ui.hyperlink_to("GitHub", "https://github.com/ramaci-cmd/heloop");
+                ui.hyperlink_to("Developer", "https://github.com/ramaci-cmd");
             });
         }
         ui.add_space(8.0);
         ui.add(
             egui::Label::new(
-                egui::RichText::new("Created by C.Tambayong - heloop is an independent, cross-platform music experience for macOS, iOS, and Windows.")
+                egui::RichText::new("Created by ramaci-cmd - heloop is an independent, cross-platform music experience for macOS, iOS, and Windows.")
                     .color(theme::text_faint())
                     .size(11.0),
             )

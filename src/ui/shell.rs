@@ -1649,13 +1649,22 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
             if icon_button(ui, icon::X, 16.0, "Close queue", false).clicked() {
                 app.queue_open = false;
             }
-            let upcoming_count = app.queue.tracks.len().saturating_sub(usize::from(app.queue.index.is_some()));
-            if upcoming_count > 0 && !app.jam.guest() && widgets::pill(ui, "Clear", None, false).on_hover_text("Clear upcoming songs").clicked() {
-                app.queue.clear_upcoming();
-                app.toast("Cleared upcoming queue");
-            }
         });
     });
+    let upcoming_count = app.queue.tracks.len().saturating_sub(usize::from(app.queue.index.is_some()));
+    if upcoming_count > 0 && !app.jam.guest() {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let label = if upcoming_count == 1 { "1 upcoming".to_owned() } else { format!("{upcoming_count} upcoming") };
+            ui.label(egui::RichText::new(label).font(theme::regular(12.0)).color(theme::text_dim()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::pill(ui, "Clear", None, false).on_hover_text("Clear upcoming songs").clicked() {
+                    app.queue.clear_upcoming();
+                    app.toast("Cleared upcoming queue");
+                }
+            });
+        });
+    }
     ui.add_space(8.0);
     queue_list(app, ui, "drawer");
 }
