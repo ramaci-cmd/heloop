@@ -756,13 +756,17 @@ impl Backend {
 
     async fn spotify_home_shelves(&self, me: bool) -> Vec<crate::model::Shelf> {
         let mut shelves = Vec::new();
+        let mut pf_home_shelves = Vec::new();
         let mut liked_tracks: Vec<Track> = Vec::new();
         let mut playlist_cards: Vec<Card> = Vec::new();
         let mut first_playlist_id: Option<String> = None;
 
         // 1. Prefer Pathfinder GraphQL when `sp_dc` is present (never hits /v1/me 429 rate-limits).
         if let Some(pf) = self.spotify_pathfinder().await {
-            let (liked_res, acc_res) = tokio::join!(pf.liked_page(16), pf.account());
+            let (home_res, liked_res, acc_res) = tokio::join!(pf.home(), pf.liked_page(16), pf.account());
+            if let Ok(home_shelves) = home_res {
+                pf_home_shelves = home_shelves;
+            }
             if let Ok((tracks, _)) = liked_res {
                 liked_tracks = tracks.iter().filter_map(|t| t.to_model_track()).collect();
             }
@@ -823,22 +827,26 @@ impl Backend {
                 playlist_cards = playlists.items.into_iter().map(|pl| pl.to_card()).collect();
             }
             drop(client);
-            // If the shared PKCE Client ID is temporarily rate-limited (429), fall back to
-            // anonymous Spotify Pathfinder so Home still shows real Spotify tracks immediately.
-            if liked_tracks.is_empty()
-                && let Ok(anon_pf) = crate::transfer::spotify::Client::connect(None, &self.data_dir).await
-                && let Ok(pl) = anon_pf.playlist("37i9dQZF1DXcBWIGoYBM5M", |_, _| {}).await
-            {
-                liked_tracks = pl
-                    .tracks
-                    .iter()
-                    .filter_map(|t| t.to_model_track())
-                    .take(12)
-                    .collect();
+            // Fall back to anonymous Spotify Pathfinder so real Spotify cards/shelves still show
+            // even while the shared PKCE Client ID is rate-limited (HTTP 429).
+            if let Ok(anon_pf) = crate::transfer::spotify::Client::connect(None, &self.data_dir).await {
+                if let Ok(home_shelves) = anon_pf.home().await {
+                    pf_home_shelves = home_shelves;
+                }
+                if liked_tracks.is_empty()
+                    && let Ok(pl) = anon_pf.playlist("37i9dQZF1DXcBWIGoYBM5M", |_, _| {}).await
+                {
+                    liked_tracks = pl
+                        .tracks
+                        .iter()
+                        .filter_map(|t| t.to_model_track())
+                        .take(12)
+                        .collect();
+                }
             }
         }
 
-        // 2. Build a fresh "Recommended from your Spotify" shelf seeded from the user's top Spotify song!
+        // 2. Build a fresh "Recommended from your Spotify" shelf seeded from the user's top Spotify song.
         if let Some(seed) = liked_tracks.first() {
             let query = format!("{} {}", seed.title, seed.artist_line());
             if let Ok(hits) = ytm::search_songs(&self.api, query.trim(), me).await
@@ -859,7 +867,10 @@ impl Backend {
             }
         }
 
-        // 3. Add the user's own Spotify Liked / Top Songs shelf.
+        // 3. Include Spotify's own Home card/song shelves (Made For You, Popular radio, Albums, Charts, etc.).
+        shelves.extend(pf_home_shelves.into_iter().take(6));
+
+        // 4. Add the user's own Spotify Liked / Top Songs shelf.
         if !liked_tracks.is_empty() {
             liked_tracks.truncate(12);
             let rows = liked_tracks.len().clamp(1, 4);
@@ -871,7 +882,7 @@ impl Backend {
             });
         }
 
-        // 4. Add the user's Spotify Playlists shelf.
+        // 5. Add the user's Spotify Playlists shelf.
         if !playlist_cards.is_empty() {
             shelves.push(crate::model::Shelf {
                 title: "Your Spotify Playlists".to_string(),
@@ -1178,15 +1189,11 @@ impl Backend {
                 }
                 Req::Album { id, load } => {
                     let spotify_logged_in = self.spotify.read().await.is_logged_in();
-                    if spotify_logged_in && !id.starts_with("MPRE") {
+                    if spotify_logged_in && is_spotify_id(&id) {
                         let mut client = self.spotify.write().await;
-                        match client.get_album(&id).await {
-                            Ok(sp_album) => {
-                                let c = sp_album.to_collection();
-                                Resp::Collection { load, c, more: false }
-                            }
-                            Err(_) => Resp::Collection { load, c: ytm::album(api, &id).await?, more: false }
-                        }
+                        let sp_album = client.get_album(&id).await?;
+                        let c = sp_album.to_collection();
+                        Resp::Collection { load, c, more: false }
                     } else {
                         Resp::Collection { load, c: ytm::album(api, &id).await?, more: false }
                     }
@@ -1288,23 +1295,19 @@ impl Backend {
                 }
                 Req::Artist(id) => {
                     let spotify_logged_in = self.spotify.read().await.is_logged_in();
-                    if spotify_logged_in && !id.starts_with("UC") {
+                    if spotify_logged_in && is_spotify_id(&id) {
                         let mut client = self.spotify.write().await;
-                        match client.get_artist(&id).await {
-                            Ok(sp_artist) => {
-                                if !sp_artist.genres.is_empty() {
-                                    let _ = self.tx.send(Resp::ArtistSignals {
-                                        genres: vec![(sp_artist.name.clone(), sp_artist.genres.clone())],
-                                        related: Vec::new(),
-                                    });
-                                }
-                                let top_tracks = client.get_artist_top_tracks(&id, None).await.unwrap_or_default();
-                                let albums = client.get_artist_albums(&id, 20, 0).await.unwrap_or_default();
-                                let page = sp_artist.to_artist_page(top_tracks, albums);
-                                Resp::Artist(page)
-                            }
-                            Err(_) => Resp::Artist(ytm::artist(api, &id).await?)
+                        let sp_artist = client.get_artist(&id).await?;
+                        if !sp_artist.genres.is_empty() {
+                            let _ = self.tx.send(Resp::ArtistSignals {
+                                genres: vec![(sp_artist.name.clone(), sp_artist.genres.clone())],
+                                related: Vec::new(),
+                            });
                         }
+                        let top_tracks = client.get_artist_top_tracks(&id, None).await.unwrap_or_default();
+                        let albums = client.get_artist_albums(&id, 20, 0).await.unwrap_or_default();
+                        let page = sp_artist.to_artist_page(top_tracks, albums);
+                        Resp::Artist(page)
                     } else {
                         Resp::Artist(ytm::artist(api, &id).await?)
                     }

@@ -31,7 +31,7 @@ const PAGE: usize = 343;
 const LIBRARY_PAGE: usize = 50;
 const CDN: &str = "https://open.spotifycdn.com/cdn/build/web-player/";
 /// The persisted queries this reads, found in the web player's bundle.
-const OPERATIONS: [&str; 4] = ["fetchPlaylist", "fetchLibraryTracks", "libraryV3", "profileAttributes"];
+const OPERATIONS: [&str; 5] = ["fetchPlaylist", "fetchLibraryTracks", "libraryV3", "profileAttributes", "home"];
 /// Where the query hashes are cached, so a new bundle (several MB) is read once per web-player release.
 const HASH_CACHE: &str = "spotify_queries.json";
 
@@ -154,6 +154,7 @@ pub struct Client {
     access_token: String,
     client_token: String,
     client_version: String,
+    device_id: String,
     hashes: Hashes,
 }
 
@@ -196,7 +197,7 @@ impl Client {
         let (token, hashes) = tokio::try_join!(access_token(&http, sp_dc, &device_id), query_hashes(&http, &bundle, data_dir))?;
         let (access_token, client_id) = token;
         let client_token = client_token(&http, &client_version, &client_id, &device_id).await?;
-        Ok(Self { http, access_token, client_token, client_version, hashes })
+        Ok(Self { http, access_token, client_token, client_version, device_id, hashes })
     }
 
     fn hash(&self, operation: &str) -> Result<&str> {
@@ -382,6 +383,25 @@ impl Client {
         to_playlist("Liked Songs".to_owned(), &items)
     }
 
+    /// Spotify's real Home page shelves (Made For You, Jump back in, Popular mixes/albums/artists, Charts).
+    pub async fn home(&self) -> Result<Vec<crate::model::Shelf>> {
+        let body = self
+            .query(
+                "home",
+                json!({
+                    "timeZone": "UTC",
+                    "sp_t": self.device_id,
+                    "facet": "",
+                    "sectionItemsLimit": 12,
+                    "homeEndUserIntegration": "INTEGRATION_WEB_PLAYER",
+                    "includeHomeChapterVideoCards": false,
+                    "includeEpisodeContentRatingsV2": false
+                }),
+            )
+            .await?;
+        Ok(parse_home_shelves(&body))
+    }
+
     /// The whole playlist: one page for the name and total, then every other page at once.
     pub async fn playlist(&self, id: &str, on_progress: impl Fn(usize, usize)) -> Result<Playlist> {
         let first = self.page(id, 0, PAGE).await?;
@@ -449,6 +469,222 @@ fn art(sources: &Value) -> Option<String> {
         .or_else(|| list.first())
         .and_then(|s| s["url"].as_str())
         .map(str::to_owned)
+}
+
+fn thumbs_from_sources(sources: &Value) -> Vec<crate::model::Thumb> {
+    let Some(list) = sources.as_array() else {
+        return Vec::new();
+    };
+    let mut out: Vec<crate::model::Thumb> = list
+        .iter()
+        .filter_map(|s| {
+            let url = s["url"].as_str()?.to_owned();
+            let w = s["width"].as_u64().or_else(|| s["maxWidth"].as_u64()).unwrap_or(640) as u32;
+            let h = s["height"].as_u64().unwrap_or(w as u64) as u32;
+            Some(crate::model::Thumb { url, width: w.max(64), height: h.max(64) })
+        })
+        .collect();
+    if let Some(best) = art(sources)
+        && !out.iter().any(|t| t.url == best)
+    {
+        out.push(crate::model::Thumb { url: best, width: 640, height: 640 });
+    }
+    out
+}
+
+fn parse_home_shelves(body: &Value) -> Vec<crate::model::Shelf> {
+    use crate::model::{Card, Link, Shelf, ShelfKind, Target, Thumb, Track as ModelTrack};
+
+    let Some(sections) = body["data"]["home"]["sectionContainer"]["sections"]["items"].as_array() else {
+        return Vec::new();
+    };
+    let mut shelves = Vec::new();
+    for section in sections {
+        let title = section["data"]["title"]["transformedLabel"]
+            .as_str()
+            .or_else(|| section["data"]["title"]["text"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let Some(title) = title else {
+            continue;
+        };
+        let Some(items) = section["sectionItems"]["items"].as_array() else {
+            continue;
+        };
+        let mut tracks: Vec<ModelTrack> = Vec::new();
+        let mut cards: Vec<Card> = Vec::new();
+
+        for item in items {
+            let content = &item["content"];
+            let data = &content["data"];
+            match content["__typename"].as_str() {
+                Some("TrackResponseWrapper") => {
+                    let Some(id) = data["uri"]
+                        .as_str()
+                        .and_then(|u| u.strip_prefix("spotify:track:"))
+                        .filter(|s| s.len() == 22)
+                    else {
+                        continue;
+                    };
+                    let Some(name) = data["name"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    let artists: Vec<Link> = data["artists"]["items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|a| {
+                            let aname = a["profile"]["name"].as_str()?.trim().to_owned();
+                            let aid = a["uri"].as_str().and_then(|u| u.strip_prefix("spotify:artist:")).map(str::to_owned);
+                            Some(Link { name: aname, id: aid })
+                        })
+                        .collect();
+                    let album = data["albumOfTrack"]["name"].as_str().map(|an| Link {
+                        name: an.to_owned(),
+                        id: data["albumOfTrack"]["uri"]
+                            .as_str()
+                            .and_then(|u| u.strip_prefix("spotify:album:"))
+                            .map(str::to_owned),
+                    });
+                    let thumbs = thumbs_from_sources(&data["albumOfTrack"]["coverArt"]["sources"]);
+                    tracks.push(ModelTrack {
+                        id: id.to_owned(),
+                        title: name.to_owned(),
+                        artists,
+                        album,
+                        duration: None,
+                        thumbs,
+                        track_nr: None,
+                        plays: None,
+                        music_video: false,
+                    });
+                }
+                Some("PlaylistResponseWrapper") => {
+                    let Some(id) = data["uri"]
+                        .as_str()
+                        .and_then(|u| u.strip_prefix("spotify:playlist:"))
+                        .filter(|s| s.len() == 22)
+                    else {
+                        continue;
+                    };
+                    let Some(name) = data["name"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    let mut thumbs = data["images"]["items"]
+                        .as_array()
+                        .and_then(|imgs| imgs.first())
+                        .map(|img| thumbs_from_sources(&img["sources"]))
+                        .unwrap_or_default();
+                    if thumbs.is_empty()
+                        && let Some(attr_url) = data["attributes"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .find(|a| a["key"] == "image_url" || a["key"] == "header_image_url_desktop")
+                            .and_then(|a| a["value"].as_str())
+                    {
+                        thumbs.push(Thumb { url: attr_url.to_owned(), width: 640, height: 640 });
+                    }
+                    let subtitle = data["description"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| {
+                            let owner = data["ownerV2"]["data"]["name"].as_str().unwrap_or("Spotify").trim();
+                            format!("Playlist • {owner}")
+                        });
+                    cards.push(Card {
+                        title: name.to_owned(),
+                        subtitle,
+                        links: Vec::new(),
+                        thumbs,
+                        round: false,
+                        target: Target::Playlist(id.to_owned()),
+                    });
+                }
+                Some("AlbumResponseWrapper") => {
+                    let Some(id) = data["uri"]
+                        .as_str()
+                        .and_then(|u| u.strip_prefix("spotify:album:"))
+                        .filter(|s| s.len() == 22)
+                    else {
+                        continue;
+                    };
+                    let Some(name) = data["name"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    let artists: Vec<Link> = data["artists"]["items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|a| {
+                            let aname = a["profile"]["name"].as_str()?.trim().to_owned();
+                            let aid = a["uri"].as_str().and_then(|u| u.strip_prefix("spotify:artist:")).map(str::to_owned);
+                            Some(Link { name: aname, id: aid })
+                        })
+                        .collect();
+                    let subtitle = if artists.is_empty() {
+                        "Album".to_owned()
+                    } else {
+                        artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
+                    };
+                    let thumbs = thumbs_from_sources(&data["coverArt"]["sources"]);
+                    cards.push(Card {
+                        title: name.to_owned(),
+                        subtitle,
+                        links: artists,
+                        thumbs,
+                        round: false,
+                        target: Target::Album(id.to_owned()),
+                    });
+                }
+                Some("ArtistResponseWrapper") => {
+                    let Some(id) = data["uri"]
+                        .as_str()
+                        .and_then(|u| u.strip_prefix("spotify:artist:"))
+                        .filter(|s| s.len() == 22)
+                    else {
+                        continue;
+                    };
+                    let Some(name) = data["profile"]["name"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    let thumbs = thumbs_from_sources(&data["visuals"]["avatarImage"]["sources"]);
+                    cards.push(Card {
+                        title: name.to_owned(),
+                        subtitle: "Artist".to_owned(),
+                        links: Vec::new(),
+                        thumbs,
+                        round: true,
+                        target: Target::Artist(id.to_owned()),
+                    });
+                }
+                _ => {}
+            }
+        }
+
+        if !cards.is_empty() {
+            shelves.push(Shelf {
+                title: title.to_owned(),
+                strapline: Some("SPOTIFY".to_owned()),
+                strap_thumb: None,
+                kind: ShelfKind::Cards(cards),
+            });
+        } else if !tracks.is_empty() {
+            let rows = tracks.len().clamp(1, 4);
+            shelves.push(Shelf {
+                title: title.to_owned(),
+                strapline: Some("SPOTIFY".to_owned()),
+                strap_thumb: None,
+                kind: ShelfKind::Songs { tracks, rows },
+            });
+        }
+        if shelves.len() >= 8 {
+            break;
+        }
+    }
+    shelves
 }
 
 fn to_playlist(name: String, items: &[Value]) -> Result<Playlist> {
@@ -619,7 +855,7 @@ async fn query_hashes(http: &reqwest::Client, bundle: &str, data_dir: &Path) -> 
     let cache = data_dir.join(HASH_CACHE);
     if let Some(h) = std::fs::read(&cache).ok().and_then(|b| serde_json::from_slice::<Hashes>(&b).ok())
         && h.bundle == bundle
-        && h.ops.contains_key("fetchPlaylist")
+        && OPERATIONS.iter().all(|op| h.ops.contains_key(*op))
     {
         return Ok(h);
     }
@@ -744,6 +980,80 @@ mod tests {
             {"url": "https://mosaic.scdn.co/300/abc", "width": null, "height": null}
         ]);
         assert_eq!(art(&mosaic).as_deref(), Some("https://mosaic.scdn.co/640/abc"));
+    }
+
+    #[test]
+    fn parses_home_sections_for_playlists_albums_artists_and_tracks() {
+        let sample = serde_json::json!({
+            "data": {
+                "home": {
+                    "sectionContainer": {
+                        "sections": {
+                            "items": [
+                                {
+                                    "data": { "title": { "transformedLabel": "Made For You" } },
+                                    "sectionItems": {
+                                        "items": [
+                                            {
+                                                "content": {
+                                                    "__typename": "PlaylistResponseWrapper",
+                                                    "data": {
+                                                        "uri": "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
+                                                        "name": "Daily Mix 1",
+                                                        "description": "The 1975, LANY and more",
+                                                        "images": { "items": [{ "sources": [{ "url": "https://i.scdn.co/image/dm1", "width": 640, "height": 640 }] }] }
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                },
+                                {
+                                    "data": { "title": { "transformedLabel": "Popular artists" } },
+                                    "sectionItems": {
+                                        "items": [
+                                            {
+                                                "content": {
+                                                    "__typename": "ArtistResponseWrapper",
+                                                    "data": {
+                                                        "uri": "spotify:artist:46cVq2dwPgzPE3X1VR9TMj",
+                                                        "profile": { "name": "Fourtwnty" },
+                                                        "visuals": { "avatarImage": { "sources": [{ "url": "https://i.scdn.co/image/art", "width": 640, "height": 640 }] } }
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                },
+                                {
+                                    "data": { "title": { "transformedLabel": "Trending songs" } },
+                                    "sectionItems": {
+                                        "items": [
+                                            {
+                                                "content": {
+                                                    "__typename": "TrackResponseWrapper",
+                                                    "data": {
+                                                        "uri": "spotify:track:3hEfpBHxgieRLz4t3kLNEg",
+                                                        "name": "About You",
+                                                        "artists": { "items": [{ "uri": "spotify:artist:3mIj9lX2MWuHmhNCA7LSCW", "profile": { "name": "The 1975" } }] },
+                                                        "albumOfTrack": { "uri": "spotify:album:0kvoCDiWdZ7eHPW7xvdg3z", "name": "Being Funny", "coverArt": { "sources": [{ "url": "https://i.scdn.co/image/ab", "width": 640, "height": 640 }] } }
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        });
+        let shelves = parse_home_shelves(&sample);
+        assert_eq!(shelves.len(), 3);
+        assert_eq!(shelves[0].title, "Made For You");
+        assert_eq!(shelves[1].title, "Popular artists");
+        assert_eq!(shelves[2].title, "Trending songs");
     }
 
     /// Live: reads a public playlist anonymously (`cargo test -- --ignored spotify_live`).
