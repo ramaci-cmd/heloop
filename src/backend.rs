@@ -110,6 +110,9 @@ pub enum Req {
     SpotifyNext,
     SpotifyPrevious,
     SpotifySeek { position_ms: u64 },
+    SpotifyPollState,
+    /// Fetch real public artist genre & related-artist signals (iTunes/Deezer) for ranking.
+    EnrichArtists(Vec<String>),
 }
 
 impl Req {
@@ -119,7 +122,8 @@ impl Req {
             Req::SpotifyExchangeCode { .. } | Req::SpotifyLoginCookie(_) => "Signing in to Spotify",
             Req::SpotifyCancelAuth => "Spotify authorization",
             Req::SpotifyLogout => "Signing out of Spotify",
-            Req::SpotifyPlay { .. } | Req::SpotifyPause | Req::SpotifyNext | Req::SpotifyPrevious | Req::SpotifySeek { .. } => "Spotify playback",
+            Req::SpotifyPlay { .. } | Req::SpotifyPause | Req::SpotifyNext | Req::SpotifyPrevious | Req::SpotifySeek { .. } | Req::SpotifyPollState => "Spotify playback",
+            Req::EnrichArtists(_) => "Artist metadata",
             Req::Home(_) | Req::HomeMore(_) => "Loading home",
             Req::MoreQuickPicks(_) => "Loading more picks",
             Req::Explore(_) => "Loading new",
@@ -167,7 +171,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::Art { .. } | Req::AppleArtist { .. } | Req::AppleCover { .. } | Req::ArtistSignature { .. } | Req::Prefetch { .. } | Req::WarmUrl { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::LyricsExtras { .. })
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::Art { .. } | Req::AppleArtist { .. } | Req::AppleCover { .. } | Req::ArtistSignature { .. } | Req::Prefetch { .. } | Req::WarmUrl { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::LyricsExtras { .. } | Req::SpotifyPollState | Req::EnrichArtists(_))
     }
 }
 
@@ -322,6 +326,11 @@ pub enum Resp {
     SpotifyAuthCancelled,
     SpotifyLoggedIn(crate::spotify::UserProfile),
     SpotifyLoggedOut,
+    SpotifyState(Option<crate::spotify::model::SpotifyPlaybackState>),
+    ArtistSignals {
+        genres: Vec<(String, Vec<String>)>,
+        related: Vec<(String, Vec<String>)>,
+    },
     PlaybackAcknowledged,
     Error(String),
 }
@@ -1036,6 +1045,12 @@ impl Backend {
                         let mut client = self.spotify.write().await;
                         match client.get_artist(&id).await {
                             Ok(sp_artist) => {
+                                if !sp_artist.genres.is_empty() {
+                                    let _ = self.tx.send(Resp::ArtistSignals {
+                                        genres: vec![(sp_artist.name.clone(), sp_artist.genres.clone())],
+                                        related: Vec::new(),
+                                    });
+                                }
                                 let top_tracks = client.get_artist_top_tracks(&id, None).await.unwrap_or_default();
                                 let albums = client.get_artist_albums(&id, 20, 0).await.unwrap_or_default();
                                 let page = sp_artist.to_artist_page(top_tracks, albums);
@@ -1424,6 +1439,15 @@ impl Backend {
                     let mut client = self.spotify.write().await;
                     client.seek(position_ms).await?;
                     Resp::PlaybackAcknowledged
+                }
+                Req::SpotifyPollState => {
+                    let mut client = self.spotify.write().await;
+                    let state = client.get_playback_state().await?;
+                    Resp::SpotifyState(state)
+                }
+                Req::EnrichArtists(names) => {
+                    let (genres, related) = enrich_artists(&self.http(), names).await;
+                    Resp::ArtistSignals { genres, related }
                 }
             }))
         }
@@ -2618,6 +2642,74 @@ pub fn compact(n: u64) -> String {
 // Larger art URL for the background / now-playing view.
 pub fn art_url(t: &Track) -> Option<String> {
     model::pick(&t.thumbs, 120).map(|u| sized(u, 544))
+}
+
+/// Fetch real public genre (iTunes Search API) and related artists (Deezer Public API)
+/// for up to 6 artist names. Both endpoints are public, require no API keys, and fail quietly.
+async fn enrich_artists(
+    http: &reqwest::Client,
+    names: Vec<String>,
+) -> (Vec<(String, Vec<String>)>, Vec<(String, Vec<String>)>) {
+    let mut genres = Vec::new();
+    let mut related = Vec::new();
+    let timeout = std::time::Duration::from_secs(4);
+    for name in names.into_iter().take(6) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // 1. iTunes Search API -> primaryGenreName
+        if let Ok(resp) = http
+            .get("https://itunes.apple.com/search")
+            .query(&[("term", trimmed), ("entity", "musicArtist"), ("limit", "1")])
+            .timeout(timeout)
+            .send()
+            .await
+            && resp.status().is_success()
+            && let Ok(val) = resp.json::<serde_json::Value>().await
+            && let Some(genre) = val["results"]
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(|r| r["primaryGenreName"].as_str())
+                .filter(|g| !g.trim().is_empty())
+        {
+            genres.push((name.clone(), vec![genre.to_owned()]));
+        }
+
+        // 2. Deezer Public API -> artist id -> /artist/{id}/related
+        if let Ok(resp) = http
+            .get("https://api.deezer.com/search/artist")
+            .query(&[("q", trimmed), ("limit", "1")])
+            .timeout(timeout)
+            .send()
+            .await
+            && resp.status().is_success()
+            && let Ok(val) = resp.json::<serde_json::Value>().await
+            && let Some(id) = val["data"]
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(|r| r["id"].as_u64())
+            && let Ok(rel_resp) = http
+                .get(format!("https://api.deezer.com/artist/{id}/related"))
+                .query(&[("limit", "8")])
+                .timeout(timeout)
+                .send()
+                .await
+            && rel_resp.status().is_success()
+            && let Ok(rel_val) = rel_resp.json::<serde_json::Value>().await
+        {
+            let rel_names: Vec<String> = rel_val["data"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item["name"].as_str().map(str::to_owned))
+                .collect();
+            if !rel_names.is_empty() {
+                related.push((name, rel_names));
+            }
+        }
+    }
+    (genres, related)
 }
 
 fn is_spotify_id(id: &str) -> bool {

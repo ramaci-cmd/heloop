@@ -1671,8 +1671,16 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         let start = app.queue.index.unwrap_or(0);
         ui.checkbox(&mut app.autoplay, egui::RichText::new("Autoplay similar songs").color(theme::text_dim())).on_hover_cursor(egui::CursorIcon::PointingHand);
         ui.add_space(6.0);
-        let (queue, liked, acts, has_current, by) = (&app.queue.tracks, &app.liked, &mut app.actions, app.queue.index.is_some(), &app.jam.by);
-        widgets::visible_rows(ui, queue.len() - start, |ui, k| {
+        let (queue, liked, acts, has_current, is_guest, by) = (
+            &app.queue.tracks,
+            &app.liked,
+            &mut app.actions,
+            app.queue.index.is_some(),
+            app.jam.guest(),
+            &app.jam.by,
+        );
+        let queue_len = queue.len();
+        widgets::visible_rows(ui, queue_len - start, |ui, k| {
             let i = start + k;
             let t = &queue[i];
             // The first row is the current song.
@@ -1683,20 +1691,63 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 // The playing row pauses/resumes instead of doing nothing.
                 acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
             }
-            if !current {
+            if !current && !is_guest {
+                let first_upcoming = start + usize::from(has_current);
+                let can_up = i > first_upcoming;
+                let can_down = i + 1 < queue_len;
                 let x = Rect::from_center_size(resp.rect.right_center() - vec2(12.0, 0.0), Vec2::splat(26.0));
+                let dn = Rect::from_center_size(resp.rect.right_center() - vec2(42.0, 0.0), Vec2::splat(26.0));
+                let up = Rect::from_center_size(resp.rect.right_center() - vec2(72.0, 0.0), Vec2::splat(26.0));
+
                 let xr = named(ui.interact(x, resp.id.with("rm"), Sense::click()), "Remove from queue")
                     .on_hover_text("Remove from queue")
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
-                let show = xr.hovered() || xr.has_focus() || resp.has_focus() || ui.rect_contains_pointer(Rect::from_min_max(resp.rect.min, pos2(resp.rect.right() + 42.0, resp.rect.bottom())));
-                if show {
-                    ui.painter().circle_filled(x.center(), 13.0, theme::surface_fill());
-                    ui.painter().circle_stroke(x.center(), 13.0, egui::Stroke::new(1.2, theme::nuvia::INK));
+                let dnr = can_down.then(|| {
+                    named(ui.interact(dn, resp.id.with("dn"), Sense::click()), "Move down in queue")
+                        .on_hover_text("Move down")
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                });
+                let upr = can_up.then(|| {
+                    named(ui.interact(up, resp.id.with("up"), Sense::click()), "Move up in queue")
+                        .on_hover_text("Move up")
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                });
+
+                let show = xr.hovered()
+                    || xr.has_focus()
+                    || dnr.as_ref().is_some_and(|r| r.hovered() || r.has_focus())
+                    || upr.as_ref().is_some_and(|r| r.hovered() || r.has_focus())
+                    || resp.has_focus()
+                    || ui.rect_contains_pointer(Rect::from_min_max(resp.rect.min, pos2(resp.rect.right() + 42.0, resp.rect.bottom())));
+
+                let paint_btn = |ui: &Ui, rect: Rect, r: &egui::Response, glyph: char| {
+                    if show {
+                        ui.painter().circle_filled(rect.center(), 13.0, theme::surface_fill());
+                        ui.painter().circle_stroke(rect.center(), 13.0, egui::Stroke::new(1.2, theme::nuvia::INK));
+                    }
+                    if r.has_focus() {
+                        theme::focus_ring(ui.painter(), rect, 13.0);
+                    }
+                    icon_at(ui, rect.center(), glyph, 13.0, if show { theme::text() } else { theme::text_dim() });
+                };
+
+                if let Some(r) = &upr {
+                    if show || r.has_focus() {
+                        paint_btn(ui, up, r, icon::CHEVRON_UP);
+                    }
+                    if r.clicked() {
+                        acts.push(Action::QueueMove(i, i - 1));
+                    }
                 }
-                if xr.has_focus() {
-                    theme::focus_ring(ui.painter(), x, 13.0);
+                if let Some(r) = &dnr {
+                    if show || r.has_focus() {
+                        paint_btn(ui, dn, r, icon::CHEVRON_DOWN);
+                    }
+                    if r.clicked() {
+                        acts.push(Action::QueueMove(i, i + 1));
+                    }
                 }
-                icon_at(ui, x.center(), icon::X, 13.0, if show { theme::text() } else { theme::text_dim() });
+                paint_btn(ui, x, &xr, icon::X);
                 if xr.clicked() {
                     acts.push(Action::QueueRemove(i));
                 }

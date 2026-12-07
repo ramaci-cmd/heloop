@@ -89,6 +89,11 @@ impl App {
                 self.play_current();
             }
             Action::QueueRemove(i) => self.queue.remove(i),
+            Action::QueueMove(from, to) => {
+                if self.queue.move_track(from, to) {
+                    self.prefetch_next();
+                }
+            }
             Action::ViewQueue => {
                 if self.np_open {
                     self.np_tab = NpTab::UpNext;

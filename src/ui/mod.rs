@@ -99,6 +99,7 @@ pub enum Action {
     Go(Page),
     QueueJump(usize),
     QueueRemove(usize),
+    QueueMove(usize, usize),
     /// Open up next (the player's) or the queue drawer (the bar's).
     ViewQueue,
     Seek(f32),
@@ -348,6 +349,12 @@ pub struct App {
     local_store: crate::local_data::LocalMusicStore,
     local_data: crate::local_data::LocalMusicData,
     listen_tracker: crate::local_data::ListenTracker,
+    /// Real artist genres & related artists fetched from Spotify / iTunes / Deezer public APIs.
+    artist_genres: HashMap<String, Vec<String>>,
+    related_artists: HashMap<String, Vec<String>>,
+    enriched_artists: HashSet<String>,
+    /// Last egui time we polled Spotify Connect playback state.
+    spotify_poll_at: f64,
     /// Last session's song, restored paused: Play starts it from here.
     resume_at: Option<Duration>,
     /// That song came from another device's queue, so playing it here is a new play.
@@ -748,6 +755,10 @@ impl App {
             local_store,
             local_data,
             listen_tracker: Default::default(),
+            artist_genres: HashMap::new(),
+            related_artists: HashMap::new(),
+            enriched_artists: HashSet::new(),
+            spotify_poll_at: f64::NEG_INFINITY,
             resume_at: None,
             resume_counts: false,
             listened_at: 0,
@@ -1443,6 +1454,10 @@ impl eframe::App for App {
         self.sync_discord();
         self.sync_lastfm();
         self.sync_local_listen(now);
+        if self.backend.is_spotify_remote() && now - self.spotify_poll_at >= 2.5 {
+            self.spotify_poll_at = now;
+            self.backend.request(Req::SpotifyPollState);
+        }
         self.sync_server_queue(ctx, now);
         self.tick_updates(ctx, now);
         let np = widgets::NowPlaying {

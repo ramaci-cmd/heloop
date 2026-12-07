@@ -32,7 +32,11 @@ pub struct ListeningProfile {
     pub track_weights: HashMap<(String, String), u32>,
     /// Weights mapped through explicitly supplied provider-qualified track metadata.
     pub artist_weights: HashMap<(String, String), u32>,
-    /// Counts are retained for transparent analysis, but the model does not infer a genre.
+    /// Normalized genre weights derived strictly from real provider/public artist genre metadata.
+    pub genre_weights: HashMap<String, u32>,
+    /// Normalized related-artist weights derived strictly from real related-artist metadata.
+    pub related_artist_weights: HashMap<String, u32>,
+    /// Counts are retained for transparent analysis, but the model never infers genres from titles.
     pub valid_events: usize,
 }
 
@@ -43,8 +47,22 @@ pub fn analyze_listening(
     metadata: &[ProviderTrack<'_>],
     now_unix: i64,
 ) -> ListeningProfile {
+    let empty: HashMap<String, Vec<String>> = HashMap::new();
+    analyze_listening_with_signals(data, metadata, &empty, &empty, now_unix)
+}
+
+/// Same as `analyze_listening`, additionally aggregating real genre and related-artist signals
+/// keyed by normalized artist name (never fabricated from track titles).
+pub fn analyze_listening_with_signals(
+    data: &LocalMusicData,
+    metadata: &[ProviderTrack<'_>],
+    artist_genres: &HashMap<String, Vec<String>>,
+    related_artists: &HashMap<String, Vec<String>>,
+    now_unix: i64,
+) -> ListeningProfile {
     let mut profile = ListeningProfile::default();
     let mut track_artists: HashMap<(String, String), Vec<(String, String)>> = HashMap::new();
+    let mut track_artist_names: HashMap<(String, String), Vec<String>> = HashMap::new();
     for item in metadata {
         let provider = item.provider;
         let track = item.track;
@@ -66,8 +84,17 @@ pub fn analyze_listening(
                     })
             })
             .collect();
+        let names = track
+            .artists
+            .iter()
+            .map(|a| normalize(&a.name))
+            .filter(|n| !n.is_empty())
+            .collect();
         track_artists.insert((provider.to_owned(), track.id.clone()), artists);
+        track_artist_names.insert((provider.to_owned(), track.id.clone()), names);
     }
+
+    let mut artist_name_weights: HashMap<String, u32> = HashMap::new();
 
     for favorite in &data.favorites {
         let Some((provider, track_id)) = favorite.split_once(':') else {
@@ -81,6 +108,11 @@ pub fn analyze_listening(
         if let Some(artists) = track_artists.get(&key) {
             for artist in artists {
                 *profile.artist_weights.entry(artist.clone()).or_default() += 100;
+            }
+        }
+        if let Some(names) = track_artist_names.get(&key) {
+            for name in names {
+                *artist_name_weights.entry(name.clone()).or_default() += 100;
             }
         }
     }
@@ -118,9 +150,36 @@ pub fn analyze_listening(
                     *profile.artist_weights.entry(artist.clone()).or_default() += weight;
                 }
             }
+            if let Some(names) = track_artist_names.get(&key) {
+                for name in names {
+                    *artist_name_weights.entry(name.clone()).or_default() += weight;
+                }
+            }
             profile.valid_events += 1;
         }
     }
+
+    for (artist_name, weight) in artist_name_weights {
+        if let Some(genres) = artist_genres.get(&artist_name) {
+            for g in genres {
+                let g = normalize(g);
+                if !g.is_empty() {
+                    let entry = profile.genre_weights.entry(g).or_default();
+                    *entry = entry.saturating_add(weight);
+                }
+            }
+        }
+        if let Some(related) = related_artists.get(&artist_name) {
+            for rel in related {
+                let rel = normalize(rel);
+                if !rel.is_empty() && rel != artist_name {
+                    let entry = profile.related_artist_weights.entry(rel).or_default();
+                    *entry = entry.saturating_add(weight);
+                }
+            }
+        }
+    }
+
     profile
 }
 
@@ -128,6 +187,18 @@ pub fn analyze_listening(
 pub fn rank_personalized<'a>(
     profile: &ListeningProfile,
     candidates: &[ProviderTrack<'a>],
+    limit: usize,
+) -> Vec<(ProviderTrack<'a>, u32)> {
+    let empty: HashMap<String, Vec<String>> = HashMap::new();
+    rank_personalized_with_signals(profile, candidates, &empty, limit)
+}
+
+/// Ranks provider-qualified candidates using direct track/artist weights plus real genre (+15)
+/// and real related-artist (+35) overlap when supplied.
+pub fn rank_personalized_with_signals<'a>(
+    profile: &ListeningProfile,
+    candidates: &[ProviderTrack<'a>],
+    artist_genres: &HashMap<String, Vec<String>>,
     limit: usize,
 ) -> Vec<(ProviderTrack<'a>, u32)> {
     if limit == 0 {
@@ -146,11 +217,13 @@ pub fn rank_personalized<'a>(
             .get(&(provider.to_owned(), track.id.clone()))
             .copied()
             .unwrap_or_default();
+        let mut matched_genres = HashSet::new();
         for artist in &track.artists {
+            let norm_name = normalize(&artist.name);
             let id_or_name = artist
                 .id
                 .clone()
-                .unwrap_or_else(|| format!("name:{}", normalize(&artist.name)));
+                .unwrap_or_else(|| format!("name:{norm_name}"));
             score = score.saturating_add(
                 profile
                     .artist_weights
@@ -158,6 +231,19 @@ pub fn rank_personalized<'a>(
                     .copied()
                     .unwrap_or_default(),
             );
+            if !norm_name.is_empty() {
+                if profile.related_artist_weights.contains_key(&norm_name) {
+                    score = score.saturating_add(35);
+                }
+                if let Some(genres) = artist_genres.get(&norm_name) {
+                    for g in genres {
+                        let g = normalize(g);
+                        if profile.genre_weights.contains_key(&g) && matched_genres.insert(g) {
+                            score = score.saturating_add(15);
+                        }
+                    }
+                }
+            }
         }
         if score > 0 {
             scored.push((*candidate, score, position));
@@ -254,7 +340,7 @@ pub fn rank_similar<'a>(
         .collect()
 }
 
-fn normalize(name: &str) -> String {
+pub fn normalize(name: &str) -> String {
     name.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -478,5 +564,41 @@ mod tests {
         let ranked = rank_similar(&[ProviderTrack::new("ytmusic", &seed)], &candidates, 50);
         assert_eq!(ranked.len(), 50);
         assert!(start.elapsed().as_secs_f32() < 5.0, "ranking took too long");
+    }
+
+    #[test]
+    fn real_genre_and_related_artist_signals_rank_candidates_without_fabrication() {
+        let mut data = LocalMusicData::default();
+        data.favorites.insert("ytmusic:seed".into());
+        let seed = track("seed", &[("Daft Punk", Some("a1"))], None);
+        let rel_cand = track("rel", &[("Justice", Some("a2"))], None);
+        let genre_cand = track("gen", &[("Kavinsky", Some("a3"))], None);
+        let unrelated = track("other", &[("Mozart", Some("a4"))], None);
+
+        let mut genres = HashMap::new();
+        genres.insert("daft punk".into(), vec!["Electronic".into(), "French House".into()]);
+        genres.insert("kavinsky".into(), vec!["electronic".into()]);
+        genres.insert("mozart".into(), vec!["Classical".into()]);
+
+        let mut related = HashMap::new();
+        related.insert("daft punk".into(), vec!["Justice".into()]);
+
+        let meta = [ProviderTrack::new("ytmusic", &seed)];
+        let profile = analyze_listening_with_signals(&data, &meta, &genres, &related, 1_000_000);
+        assert!(profile.genre_weights.contains_key("electronic"));
+        assert!(profile.related_artist_weights.contains_key("justice"));
+
+        let candidates = [
+            ProviderTrack::new("ytmusic", &unrelated),
+            ProviderTrack::new("ytmusic", &genre_cand),
+            ProviderTrack::new("ytmusic", &rel_cand),
+        ];
+        let ranked = rank_personalized_with_signals(&profile, &candidates, &genres, 10);
+        assert_eq!(
+            ranked.iter().map(|(c, _)| c.track.id.as_str()).collect::<Vec<_>>(),
+            ["rel", "gen"]
+        );
+        assert_eq!(ranked[0].1, 35);
+        assert_eq!(ranked[1].1, 15);
     }
 }

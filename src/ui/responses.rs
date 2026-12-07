@@ -206,7 +206,31 @@ impl App {
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_secs() as i64;
-                e.top = rerank_explore_tracks(e.top, &self.local_data, now_unix);
+                let mut to_enrich = Vec::new();
+                for track in &e.top {
+                    for artist in &track.artists {
+                        let norm = crate::recommendation::normalize(&artist.name);
+                        if !norm.is_empty() && self.enriched_artists.insert(norm) {
+                            to_enrich.push(artist.name.clone());
+                            if to_enrich.len() >= 6 {
+                                break;
+                            }
+                        }
+                    }
+                    if to_enrich.len() >= 6 {
+                        break;
+                    }
+                }
+                if !to_enrich.is_empty() {
+                    self.backend.request(Req::EnrichArtists(to_enrich));
+                }
+                e.top = rerank_explore_tracks(
+                    e.top,
+                    &self.local_data,
+                    &self.artist_genres,
+                    &self.related_artists,
+                    now_unix,
+                );
                 self.explore = Some(e);
                 self.loading = false;
             }
@@ -551,6 +575,51 @@ impl App {
                 self.on_logged_in(ytm_logged_in, now);
                 self.toast("Signed out of Spotify");
             }
+            Resp::SpotifyState(state) => {
+                if self.backend.is_spotify_remote()
+                    && let Some(st) = state
+                {
+                    use std::sync::atomic::Ordering;
+                    self.audio.status.playing.store(st.is_playing, Ordering::Relaxed);
+                    if let Some(pos) = st.progress_ms {
+                        self.audio.status.position_ms.store(pos, Ordering::Relaxed);
+                    }
+                    if let Some(item) = st.item {
+                        self.audio.status.duration_ms.store(item.duration_ms, Ordering::Relaxed);
+                    }
+                    if st.is_playing {
+                        self.buffering = false;
+                    }
+                }
+            }
+            Resp::ArtistSignals { genres, related } => {
+                for (name, gs) in genres {
+                    let key = crate::recommendation::normalize(&name);
+                    if !key.is_empty() && !gs.is_empty() {
+                        self.artist_genres.insert(key, gs);
+                    }
+                }
+                for (name, rels) in related {
+                    let key = crate::recommendation::normalize(&name);
+                    if !key.is_empty() && !rels.is_empty() {
+                        self.related_artists.insert(key, rels);
+                    }
+                }
+                if let Some(mut e) = self.explore.take() {
+                    let now_unix = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs() as i64;
+                    e.top = rerank_explore_tracks(
+                        e.top,
+                        &self.local_data,
+                        &self.artist_genres,
+                        &self.related_artists,
+                        now_unix,
+                    );
+                    self.explore = Some(e);
+                }
+            }
             Resp::PlaybackAcknowledged => {}
             Resp::Error(e) => self.on_error(e),
         }
@@ -791,14 +860,27 @@ fn account_block(msg: &str, logged_in: bool) -> Option<&'static str> {
 fn rerank_explore_tracks(
     mut tracks: Vec<Track>,
     local_data: &crate::local_data::LocalMusicData,
+    artist_genres: &std::collections::HashMap<String, Vec<String>>,
+    related_artists: &std::collections::HashMap<String, Vec<String>>,
     now_unix: i64,
 ) -> Vec<Track> {
     let meta: Vec<_> = tracks
         .iter()
         .map(|t| crate::recommendation::ProviderTrack::new("ytmusic", t))
         .collect();
-    let profile = crate::recommendation::analyze_listening(local_data, &meta, now_unix);
-    let ranked = crate::recommendation::rank_personalized(&profile, &meta, tracks.len());
+    let profile = crate::recommendation::analyze_listening_with_signals(
+        local_data,
+        &meta,
+        artist_genres,
+        related_artists,
+        now_unix,
+    );
+    let ranked = crate::recommendation::rank_personalized_with_signals(
+        &profile,
+        &meta,
+        artist_genres,
+        tracks.len(),
+    );
     if ranked.is_empty() {
         return tracks;
     }
@@ -853,9 +935,10 @@ mod account_block_tests {
             make_track("t3", "a3"),
         ];
         // No local signal: preserves original order without fabricating candidates.
-        let unchanged = rerank_explore_tracks(candidates.clone(), &LocalMusicData::default(), 1_000_000);
+        let empty = std::collections::HashMap::new();
+        let unchanged = rerank_explore_tracks(candidates.clone(), &LocalMusicData::default(), &empty, &empty, 1_000_000);
         assert_eq!(unchanged.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t1", "t2", "t3"]);
-        assert!(rerank_explore_tracks(Vec::new(), &LocalMusicData::default(), 1_000_000).is_empty());
+        assert!(rerank_explore_tracks(Vec::new(), &LocalMusicData::default(), &empty, &empty, 1_000_000).is_empty());
 
         // Liking t3 and listening to t2 promotes t3 then t2 ahead of t1.
         let mut data = LocalMusicData::default();
@@ -866,7 +949,7 @@ mod account_block_tests {
             played_at_unix: 999_000,
             listened_seconds: 45,
         });
-        let ranked = rerank_explore_tracks(candidates, &data, 1_000_000);
+        let ranked = rerank_explore_tracks(candidates, &data, &empty, &empty, 1_000_000);
         assert_eq!(ranked.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t3", "t2", "t1"]);
     }
 }
