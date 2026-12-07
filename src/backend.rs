@@ -601,21 +601,52 @@ impl Backend {
             spotify_client_id,
         };
         if has_spotify_tokens {
-            let sp = backend.spotify.clone();
-            let sender = backend.tx.clone();
-            let wake_fn = backend.wake.clone();
-            let data_dir_clone = backend.data_dir.clone();
+            let this = backend.clone();
             backend.rt.spawn(async move {
-                let mut client = sp.write().await;
-                let res = get_me_or_fallback(&mut client).await;
-                if let Some(tokens) = client.take_refreshed_tokens()
-                    && let Ok(bytes) = serde_json::to_vec(&tokens)
-                {
-                    let _ = crate::vault::set("spotify_tokens", &data_dir_clone, &bytes);
-                }
+                let (res, retry_secs) = {
+                    let mut client = this.spotify.write().await;
+                    let me_res = client.get_me().await;
+                    if let Some(tokens) = client.take_refreshed_tokens()
+                        && let Ok(bytes) = serde_json::to_vec(&tokens)
+                    {
+                        let _ = crate::vault::set("spotify_tokens", &this.data_dir, &bytes);
+                    }
+                    match me_res {
+                        Ok(user) => (Ok(user), None),
+                        Err(crate::spotify::SpotifyApiError::RateLimited { retry_after_secs }) => {
+                            log::warn!("Spotify /v1/me rate-limited ({retry_after_secs}s); scheduling background reload after cooldown");
+                            (
+                                Ok(crate::spotify::UserProfile {
+                                    id: "spotify".to_string(),
+                                    display_name: Some("Spotify User".to_string()),
+                                    email: None,
+                                    country: None,
+                                    product: None,
+                                    images: Vec::new(),
+                                }),
+                                Some(retry_after_secs),
+                            )
+                        }
+                        Err(e) => (Err(e), None),
+                    }
+                };
                 if let Ok(user) = res {
-                    let _ = sender.send(Resp::SpotifyLoggedIn(user));
-                    wake_fn();
+                    let _ = this.tx.send(Resp::SpotifyLoggedIn(user));
+                    (this.wake)();
+                }
+                if let Some(wait_secs) = retry_secs {
+                    tokio::time::sleep(std::time::Duration::from_secs(wait_secs.min(120) + 1)).await;
+                    let maybe_user = {
+                        let mut client = this.spotify.write().await;
+                        client.get_me().await.ok()
+                    };
+                    if let Some(user) = maybe_user {
+                        log::info!("Spotify rate-limit cooldown ended; syncing profile, home, and library");
+                        let _ = this.tx.send(Resp::SpotifyLoggedIn(user));
+                        (this.wake)();
+                    }
+                    this.request(Req::Home(None));
+                    this.request(Req::Library);
                 }
             });
         }

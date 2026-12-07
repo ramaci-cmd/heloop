@@ -139,9 +139,17 @@ impl SpotifyClient {
             if let Some(until) = self.rate_limited_until {
                 let now = std::time::Instant::now();
                 if until > now {
-                    tokio::time::sleep(until - now).await;
+                    let rem = (until - now).as_secs().max(1);
+                    if !retried && rem <= 6 {
+                        retried = true;
+                        tokio::time::sleep(until - now).await;
+                        self.rate_limited_until = None;
+                    } else {
+                        return Err(SpotifyApiError::RateLimited { retry_after_secs: rem });
+                    }
+                } else {
+                    self.rate_limited_until = None;
                 }
-                self.rate_limited_until = None;
             }
 
             let mut rb = self.http.request(method.clone(), &url)
@@ -167,11 +175,12 @@ impl SpotifyClient {
                     .unwrap_or(2)
                     .max(1);
                 self.rate_limited_until = Some(
-                    std::time::Instant::now() + std::time::Duration::from_secs(retry_after.min(60)),
+                    std::time::Instant::now() + std::time::Duration::from_secs(retry_after.min(120)),
                 );
-                if !retried && retry_after <= 30 {
+                if !retried && retry_after <= 6 {
                     retried = true;
-                    log::info!("Spotify rate-limited (HTTP 429); waiting {retry_after}s before retrying {path}");
+                    tokio::time::sleep(std::time::Duration::from_secs(retry_after)).await;
+                    self.rate_limited_until = None;
                     continue;
                 }
                 return Err(SpotifyApiError::RateLimited { retry_after_secs: retry_after });
