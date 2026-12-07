@@ -178,7 +178,7 @@ impl App {
 
     pub(super) fn preferred_artist_ids(&self) -> Vec<String> {
         let mut ids = HashSet::new();
-        let mut meta_tracks = Vec::new();
+        let mut meta_tracks: Vec<&crate::model::Track> = Vec::new();
         if let Some(home) = &self.home {
             for shelf in &home.shelves {
                 if shelf.title != "Listen again" && shelf.title != "Quick picks" { continue; }
@@ -188,28 +188,26 @@ impl App {
                             ids.extend(card.links.iter().filter_map(|link| link.id.clone()));
                             if let Target::Song(track) = &card.target {
                                 ids.extend(track.artists.iter().filter_map(|artist| artist.id.clone()));
-                                meta_tracks.push(track.clone());
+                                meta_tracks.push(track);
                             }
                         }
                     }
                     ShelfKind::Songs { tracks, .. } => {
                         for track in tracks {
                             ids.extend(track.artists.iter().filter_map(|artist| artist.id.clone()));
-                            meta_tracks.push(track.clone());
+                            meta_tracks.push(track);
                         }
                     }
                 }
             }
         }
-        for track in &self.queue.tracks {
-            meta_tracks.push(track.clone());
-        }
+        meta_tracks.extend(self.queue.tracks.iter());
         let now_unix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
         let tagged: Vec<_> = meta_tracks
-            .iter()
+            .into_iter()
             .map(|t| crate::recommendation::ProviderTrack::new(super::track_provider(false, &t.id), t))
             .collect();
         let profile = crate::recommendation::analyze_listening(&self.local_data, &tagged, now_unix);
@@ -218,7 +216,7 @@ impl App {
             .into_iter()
             .filter(|((provider, id), _)| provider == "ytmusic" && !id.starts_with("name:"))
             .collect();
-        weighted.sort_by(|a, b| b.1.cmp(&a.1));
+        weighted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.1.cmp(&b.0.1)));
         for ((_, artist_id), _) in weighted.into_iter().take(12) {
             ids.insert(artist_id);
         }
