@@ -1601,9 +1601,13 @@ fn sidebar_wordmark(ui: &Ui, r: Rect, opacity: f32) {
 
     if r.width() > 60.0 {
         let text_x = icon_rect.right() + 8.0;
-        let not_color = if theme::is_dark() { theme::nuvia::COTTON_CANDY } else { Color32::from_rgb(184, 29, 112) };
-        ui.painter().text(pos2(text_x + 1.0, r.top() + 2.0), egui::Align2::LEFT_TOP, "not", theme::semibold(11.0), not_color.gamma_multiply(opacity));
-        ui.painter().text(pos2(text_x + 1.0, r.bottom() - 2.0), egui::Align2::LEFT_BOTTOM, "Music", theme::bold(19.5), theme::text().gamma_multiply(opacity));
+        ui.painter().text(
+            pos2(text_x + 1.0, r.center().y),
+            egui::Align2::LEFT_CENTER,
+            "heloop",
+            theme::bold(21.0),
+            theme::text().gamma_multiply(opacity),
+        );
     }
 }
 
