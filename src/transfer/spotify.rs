@@ -37,6 +37,8 @@ const HASH_CACHE: &str = "spotify_queries.json";
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Track {
+    #[serde(default)]
+    pub id: Option<String>,
     pub name: String,
     pub artists: Vec<String>,
     /// A file from someone's computer, not a Spotify song: just a title and an artist.
@@ -53,6 +55,32 @@ pub struct Track {
 impl Track {
     pub fn artist_line(&self) -> String {
         self.artists.join(", ")
+    }
+
+    pub fn to_model_track(&self) -> Option<crate::model::Track> {
+        if self.local {
+            return None;
+        }
+        let id = self.id.clone()?;
+        Some(crate::model::Track {
+            id,
+            title: self.name.clone(),
+            artists: self
+                .artists
+                .iter()
+                .map(|name| crate::model::Link { name: name.clone(), id: None })
+                .collect(),
+            album: None,
+            duration: self.duration,
+            thumbs: self
+                .art
+                .iter()
+                .map(|url| crate::model::Thumb { url: url.clone(), width: 300, height: 300 })
+                .collect(),
+            track_nr: None,
+            plays: None,
+            music_video: false,
+        })
     }
 }
 
@@ -301,6 +329,19 @@ impl Client {
         })
     }
 
+    /// First `limit` Liked Songs and total count in a single Pathfinder query.
+    pub async fn liked_page(&self, limit: usize) -> Result<(Vec<Track>, u64)> {
+        let body = self
+            .query("fetchLibraryTracks", json!({"offset": 0, "limit": limit.clamp(1, LIBRARY_PAGE)}))
+            .await?;
+        let tracks = &body["data"]["me"]["library"]["tracks"];
+        ensure!(tracks.is_object(), "Spotify didn't return Liked Songs; sign in to Spotify again");
+        let total = tracks["totalCount"].as_u64().unwrap_or(0);
+        let items = tracks["items"].as_array().cloned().unwrap_or_default();
+        let parsed: Vec<Track> = items.iter().filter_map(parse_track).collect();
+        Ok((parsed, total.max(items.len() as u64)))
+    }
+
     /// The signed-in user's Liked Songs: the first page for the total, then the rest at once.
     pub async fn liked(&self, on_progress: impl Fn(usize, usize)) -> Result<Playlist> {
         let page = |offset: usize| async move {
@@ -413,8 +454,16 @@ fn parse_track(item: &Value) -> Option<Track> {
     let name = track["name"].as_str()?.trim();
     if track["__typename"] == "LocalTrack" {
         let artists = split_artists(track["artistName"].as_str().unwrap_or_default());
-        return (!name.is_empty()).then(|| Track { name: name.to_owned(), artists, local: true, art: None, duration: None });
+        return (!name.is_empty()).then(|| Track { id: None, name: name.to_owned(), artists, local: true, art: None, duration: None });
     }
+    let id = track["uri"]
+        .as_str()
+        .and_then(|u| u.strip_prefix("spotify:track:"))
+        .or_else(|| track["_uri"].as_str().and_then(|u| u.strip_prefix("spotify:track:")))
+        .or_else(|| item["uri"].as_str().and_then(|u| u.strip_prefix("spotify:track:")))
+        .or_else(|| track["id"].as_str())
+        .filter(|s| s.len() == 22 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .map(str::to_owned);
     let artists = track["artists"]["items"].as_array().or(track["artists"].as_array())?;
     let artists: Vec<String> = artists
         .iter()
@@ -428,7 +477,7 @@ fn parse_track(item: &Value) -> Option<Track> {
         .into_iter()
         .find_map(Value::as_u64)
         .map(|ms| ((ms + 500) / 1000) as u32);
-    (!name.is_empty() && !artists.is_empty()).then(|| Track { name: name.to_owned(), artists, local: false, art, duration })
+    (!name.is_empty() && !artists.is_empty()).then(|| Track { id, name: name.to_owned(), artists, local: false, art, duration })
 }
 
 /// A local file's artist field, which lists every artist in one string.

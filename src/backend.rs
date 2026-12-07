@@ -530,6 +530,7 @@ pub struct Backend {
     pub spotify: Arc<tokio::sync::RwLock<crate::spotify::SpotifyClient>>,
     pub pkce_session: Arc<tokio::sync::RwLock<Option<crate::spotify::auth::PkceSession>>>,
     spotify_client_id: Arc<std::sync::RwLock<String>>,
+    pathfinder: Arc<tokio::sync::Mutex<Option<(String, std::time::Instant, Arc<crate::transfer::spotify::Client>)>>>,
 }
 
 impl Backend {
@@ -599,10 +600,30 @@ impl Backend {
             spotify: spotify_client,
             pkce_session,
             spotify_client_id,
+            pathfinder: Default::default(),
         };
-        if has_spotify_tokens {
+        let has_sp_dc = crate::vault::get("spotify sp_dc", &backend.data_dir).is_some();
+        if has_spotify_tokens || has_sp_dc {
             let this = backend.clone();
             backend.rt.spawn(async move {
+                if let Some(pf) = this.spotify_pathfinder().await
+                    && let Ok(acc) = pf.account().await
+                {
+                    let display = (!acc.name.trim().is_empty()).then_some(acc.name);
+                    let user = crate::spotify::UserProfile {
+                        id: "spotify".to_string(),
+                        display_name: display.or_else(|| Some("Spotify".to_string())),
+                        email: None,
+                        country: None,
+                        product: None,
+                        images: Vec::new(),
+                    };
+                    let _ = this.tx.send(Resp::SpotifyLoggedIn(user));
+                    (this.wake)();
+                    this.request(Req::Home(None));
+                    this.request(Req::Library);
+                    return;
+                }
                 let (res, retry_secs) = {
                     let mut client = this.spotify.write().await;
                     let me_res = client.get_me().await;
@@ -633,6 +654,7 @@ impl Backend {
                 if let Ok(user) = res {
                     let _ = this.tx.send(Resp::SpotifyLoggedIn(user));
                     (this.wake)();
+                    this.request(Req::Home(None));
                 }
                 if let Some(wait_secs) = retry_secs {
                     tokio::time::sleep(std::time::Duration::from_secs(wait_secs.min(120) + 1)).await;
@@ -687,48 +709,176 @@ impl Backend {
         }
     }
 
-    async fn spotify_home_shelves(&self) -> Vec<crate::model::Shelf> {
-        let mut client = self.spotify.write().await;
+    async fn has_spotify_session(&self) -> bool {
+        self.spotify.read().await.is_logged_in()
+            || crate::vault::get("spotify sp_dc", &self.data_dir).is_some()
+    }
+
+    async fn spotify_sp_dc(&self) -> Option<String> {
+        if let Some(sp_dc) = self
+            .spotify
+            .read()
+            .await
+            .tokens()
+            .and_then(|t| t.refresh_token.strip_prefix(crate::spotify::auth::WEB_PLAYER_REFRESH_PREFIX))
+            .map(str::to_owned)
+            .filter(|s| !s.trim().is_empty())
+        {
+            return Some(sp_dc);
+        }
+        crate::vault::get("spotify sp_dc", &self.data_dir)
+            .and_then(|b| String::from_utf8(b).ok())
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+    }
+
+    async fn spotify_pathfinder(&self) -> Option<Arc<crate::transfer::spotify::Client>> {
+        let sp_dc = self.spotify_sp_dc().await?;
+        let mut slot = self.pathfinder.lock().await;
+        if let Some((cached_dc, created, client)) = slot.as_ref()
+            && *cached_dc == sp_dc
+            && created.elapsed() < std::time::Duration::from_secs(2700)
+        {
+            return Some(client.clone());
+        }
+        match crate::transfer::spotify::Client::connect(Some(&sp_dc), &self.data_dir).await {
+            Ok(client) => {
+                let arc = Arc::new(client);
+                *slot = Some((sp_dc, std::time::Instant::now(), arc.clone()));
+                Some(arc)
+            }
+            Err(e) => {
+                log::warn!("Spotify Pathfinder connect failed: {e:#}");
+                None
+            }
+        }
+    }
+
+    async fn spotify_home_shelves(&self, me: bool) -> Vec<crate::model::Shelf> {
         let mut shelves = Vec::new();
-        let top_tracks: Vec<Track> = if client.has_scope("user-top-read") {
-            client
-                .get_top_tracks(12)
-                .await
-                .ok()
-                .map(|top| top.items.into_iter().map(|t| t.to_track()).collect())
-                .unwrap_or_default()
+        let mut liked_tracks: Vec<Track> = Vec::new();
+        let mut playlist_cards: Vec<Card> = Vec::new();
+        let mut first_playlist_id: Option<String> = None;
+
+        // 1. Prefer Pathfinder GraphQL when `sp_dc` is present (never hits /v1/me 429 rate-limits).
+        if let Some(pf) = self.spotify_pathfinder().await {
+            let (liked_res, acc_res) = tokio::join!(pf.liked_page(16), pf.account());
+            if let Ok((tracks, _)) = liked_res {
+                liked_tracks = tracks.iter().filter_map(|t| t.to_model_track()).collect();
+            }
+            if let Ok(acc) = acc_res {
+                for entry in acc.library {
+                    if let crate::transfer::spotify::Source::Playlist(id) = entry.source {
+                        if first_playlist_id.is_none() {
+                            first_playlist_id = Some(id.clone());
+                        }
+                        playlist_cards.push(Card {
+                            title: entry.name,
+                            subtitle: if entry.owner.is_empty() {
+                                "Spotify Playlist".to_owned()
+                            } else {
+                                format!("Playlist • {}", entry.owner)
+                            },
+                            links: Vec::new(),
+                            thumbs: entry
+                                .art
+                                .into_iter()
+                                .map(|url| crate::model::Thumb { url, width: 300, height: 300 })
+                                .collect(),
+                            round: false,
+                            target: Target::Playlist(id),
+                        });
+                        if playlist_cards.len() >= 12 {
+                            break;
+                        }
+                    }
+                }
+            }
+            if liked_tracks.is_empty() {
+                let fallback_id = first_playlist_id
+                    .as_deref()
+                    .unwrap_or("37i9dQZF1DXcBWIGoYBM5M");
+                if let Ok(pl) = pf.playlist(fallback_id, |_, _| {}).await {
+                    liked_tracks = pl
+                        .tracks
+                        .iter()
+                        .filter_map(|t| t.to_model_track())
+                        .take(12)
+                        .collect();
+                }
+            }
         } else {
-            Vec::new()
-        };
-        let (picks, title, strapline): (Vec<Track>, &str, &str) = if !top_tracks.is_empty() {
-            (top_tracks, "Your Spotify Top Tracks", "BASED ON YOUR SPOTIFY LISTENING")
-        } else {
-            let saved = client
-                .get_saved_tracks(12, 0)
-                .await
-                .map(|saved| saved.items.into_iter().map(|item| item.track.to_track()).collect())
-                .unwrap_or_default();
-            (saved, "From your Spotify Liked Songs", "YOUR SPOTIFY LIBRARY")
-        };
-        if !picks.is_empty() {
-            let rows = picks.len().clamp(1, 4);
+            let mut client = self.spotify.write().await;
+            if client.has_scope("user-top-read")
+                && let Ok(top) = client.get_top_tracks(12).await
+            {
+                liked_tracks = top.items.into_iter().map(|t| t.to_track()).collect();
+            }
+            if liked_tracks.is_empty()
+                && let Ok(saved) = client.get_saved_tracks(12, 0).await
+            {
+                liked_tracks = saved.items.into_iter().map(|i| i.track.to_track()).collect();
+            }
+            if let Ok(playlists) = client.get_user_playlists(12, 0).await {
+                playlist_cards = playlists.items.into_iter().map(|pl| pl.to_card()).collect();
+            }
+            drop(client);
+            // If the shared PKCE Client ID is temporarily rate-limited (429), fall back to
+            // anonymous Spotify Pathfinder so Home still shows real Spotify tracks immediately.
+            if liked_tracks.is_empty()
+                && let Ok(anon_pf) = crate::transfer::spotify::Client::connect(None, &self.data_dir).await
+                && let Ok(pl) = anon_pf.playlist("37i9dQZF1DXcBWIGoYBM5M", |_, _| {}).await
+            {
+                liked_tracks = pl
+                    .tracks
+                    .iter()
+                    .filter_map(|t| t.to_model_track())
+                    .take(12)
+                    .collect();
+            }
+        }
+
+        // 2. Build a fresh "Recommended from your Spotify" shelf seeded from the user's top Spotify song!
+        if let Some(seed) = liked_tracks.first() {
+            let query = format!("{} {}", seed.title, seed.artist_line());
+            if let Ok(hits) = ytm::search_songs(&self.api, query.trim(), me).await
+                && let Some(ytm_seed) = hits.into_iter().next()
+                && let Ok(mut recs) = ytm::radio(&self.api, &ytm_seed.id, false, 16).await
+            {
+                recs.retain(|t| t.id != ytm_seed.id);
+                recs.truncate(12);
+                if !recs.is_empty() {
+                    let rows = recs.len().clamp(1, 4);
+                    shelves.push(crate::model::Shelf {
+                        title: "Recommended from your Spotify".to_string(),
+                        strapline: Some(format!("BECAUSE YOU LISTEN TO {}", seed.title.to_uppercase())),
+                        strap_thumb: seed.thumbs.first().map(|t| t.url.clone()),
+                        kind: crate::model::ShelfKind::Songs { tracks: recs, rows },
+                    });
+                }
+            }
+        }
+
+        // 3. Add the user's own Spotify Liked / Top Songs shelf.
+        if !liked_tracks.is_empty() {
+            liked_tracks.truncate(12);
+            let rows = liked_tracks.len().clamp(1, 4);
             shelves.push(crate::model::Shelf {
-                title: title.to_string(),
-                strapline: Some(strapline.to_string()),
+                title: "Your Spotify Songs".to_string(),
+                strapline: Some("FROM YOUR SPOTIFY LIBRARY".to_string()),
                 strap_thumb: None,
-                kind: crate::model::ShelfKind::Songs { tracks: picks, rows },
+                kind: crate::model::ShelfKind::Songs { tracks: liked_tracks, rows },
             });
         }
-        if let Ok(playlists) = client.get_user_playlists(12, 0).await {
-            let cards: Vec<Card> = playlists.items.into_iter().map(|pl| pl.to_card()).collect();
-            if !cards.is_empty() {
-                shelves.push(crate::model::Shelf {
-                    title: "Your Spotify Playlists".to_string(),
-                    strapline: Some("SPOTIFY LIBRARY".to_string()),
-                    strap_thumb: None,
-                    kind: crate::model::ShelfKind::Cards(cards),
-                });
-            }
+
+        // 4. Add the user's Spotify Playlists shelf.
+        if !playlist_cards.is_empty() {
+            shelves.push(crate::model::Shelf {
+                title: "Your Spotify Playlists".to_string(),
+                strapline: Some("SPOTIFY LIBRARY".to_string()),
+                strap_thumb: None,
+                kind: crate::model::ShelfKind::Cards(playlist_cards),
+            });
         }
         shelves
     }
@@ -916,18 +1066,19 @@ impl Backend {
         let res: anyhow::Result<Option<Resp>> = async {
             Ok(Some(match req {
                 Req::Home(params) => {
-                    let spotify_logged_in = self.spotify.read().await.is_logged_in();
+                    let spotify_logged_in = self.has_spotify_session().await;
                     if spotify_logged_in && params.is_none() {
                         let (ytm_res, sp_shelves) = tokio::join!(
                             ytm::home(api, None, me),
-                            self.spotify_home_shelves()
+                            self.spotify_home_shelves(me)
                         );
                         let mut page = ytm_res.unwrap_or(crate::ytm::HomePage {
                             chips: Vec::new(),
                             shelves: Vec::new(),
                             continuation: None,
                         });
-                        page.shelves = interleave_vec(page.shelves, sp_shelves);
+                        // Put Spotify shelves first so Spotify recommendations appear right at the top!
+                        page.shelves = interleave_vec(sp_shelves, page.shelves);
                         Resp::Home(page)
                     } else {
                         Resp::Home(ytm::home(api, params.as_deref(), me).await?)
@@ -1041,8 +1192,33 @@ impl Backend {
                     }
                 }
                 Req::Playlist { id, load, stream } => {
-                    let spotify_logged_in = self.spotify.read().await.is_logged_in();
+                    let spotify_logged_in = self.has_spotify_session().await;
                     if spotify_logged_in && (id == "LM" || id == "liked") {
+                        if let Some(pf) = self.spotify_pathfinder().await
+                            && let Ok((pf_tracks, total)) = pf.liked_page(50).await
+                        {
+                            let mut tracks: Vec<Track> = pf_tracks.iter().filter_map(|t| t.to_model_track()).collect();
+                            if id == "LM" && me && let Ok(ytm_lm) = ytm::playlist(api, &id, me, None).await {
+                                tracks = merge_tracks(tracks, ytm_lm.tracks);
+                            }
+                            let count = tracks.len();
+                            let total = total.max(count as u64);
+                            let c = Collection {
+                                id: id.clone(),
+                                is_album: false,
+                                save_id: None,
+                                title: "Liked Songs".to_string(),
+                                subtitle: format!("{total} songs"),
+                                artists: Vec::new(),
+                                description: None,
+                                thumbs: Vec::new(),
+                                tracks,
+                                set_ids: vec![None; count],
+                                count: Some(total),
+                                owned: true,
+                            };
+                            return Ok(Some(Resp::Collection { load, c, more: false }));
+                        }
                         let sp_res = {
                             let mut client = self.spotify.write().await;
                             client.get_saved_tracks(50, 0).await
@@ -1079,6 +1255,27 @@ impl Backend {
                             Err(e) => return Err(e.into()),
                         }
                     } else if spotify_logged_in && is_spotify_id(&id) {
+                        if let Some(pf) = self.spotify_pathfinder().await
+                            && let Ok(pl) = pf.playlist(&id, |_, _| {}).await
+                        {
+                            let tracks: Vec<Track> = pl.tracks.iter().filter_map(|t| t.to_model_track()).collect();
+                            let count = tracks.len();
+                            let c = Collection {
+                                id: id.clone(),
+                                is_album: false,
+                                save_id: None,
+                                title: pl.name,
+                                subtitle: format!("{count} songs"),
+                                artists: Vec::new(),
+                                description: None,
+                                thumbs: tracks.first().map(|t| t.thumbs.clone()).unwrap_or_default(),
+                                tracks,
+                                set_ids: vec![None; count],
+                                count: Some(count as u64),
+                                owned: false,
+                            };
+                            return Ok(Some(Resp::Collection { load, c, more: false }));
+                        }
                         let mut client = self.spotify.write().await;
                         let sp_playlist = client.get_full_playlist(&id).await?;
                         let c = sp_playlist.to_collection();
@@ -1113,27 +1310,67 @@ impl Backend {
                     }
                 }
                 Req::Library => {
-                    let spotify_logged_in = self.spotify.read().await.is_logged_in();
+                    let spotify_logged_in = self.has_spotify_session().await;
                     if spotify_logged_in {
+                        let pf = self.spotify_pathfinder().await;
                         let sp_fut = async {
-                            let mut client = self.spotify.write().await;
-                            let pl = client.get_user_playlists(50, 0).await;
-                            let al = client.get_saved_albums(50, 0).await;
-                            (pl, al)
+                            if let Some(pf) = pf {
+                                let acc = pf.account().await;
+                                let cards: Result<Vec<Card>, String> = acc
+                                    .map(|a| {
+                                        a.library
+                                            .into_iter()
+                                            .filter_map(|entry| match entry.source {
+                                                crate::transfer::spotify::Source::Playlist(id) => Some(Card {
+                                                    title: entry.name,
+                                                    subtitle: if entry.owner.is_empty() {
+                                                        "Spotify Playlist".to_owned()
+                                                    } else {
+                                                        format!("Playlist • {}", entry.owner)
+                                                    },
+                                                    links: Vec::new(),
+                                                    thumbs: entry
+                                                        .art
+                                                        .into_iter()
+                                                        .map(|url| crate::model::Thumb { url, width: 300, height: 300 })
+                                                        .collect(),
+                                                    round: false,
+                                                    target: Target::Playlist(id),
+                                                }),
+                                                _ => None,
+                                            })
+                                            .collect()
+                                    })
+                                    .map_err(|e| e.to_string());
+                                (cards, Ok(Vec::new()))
+                            } else {
+                                let mut client = self.spotify.write().await;
+                                let pl = client
+                                    .get_user_playlists(50, 0)
+                                    .await
+                                    .map(|p| p.items.into_iter().map(|pl| pl.to_card()).collect())
+                                    .map_err(|e| e.to_string());
+                                let al = client
+                                    .get_saved_albums(50, 0)
+                                    .await
+                                    .map(|p| p.items.into_iter().map(|a| a.album.to_card()).collect())
+                                    .map_err(|e| e.to_string());
+                                (pl, al)
+                            }
                         };
                         let ytm_fut = async {
                             if me { self.library().await.ok() } else { None }
                         };
                         let ((sp_pl, sp_al), ytm_lib) = tokio::join!(sp_fut, ytm_fut);
                         let (mut playlists, mut playlists_failed) = match sp_pl {
-                            Ok(page) => (page.items.into_iter().map(|pl| pl.to_card()).collect(), false),
+                            Ok(cards) => (cards, false),
                             Err(e) => {
                                 log::warn!("Spotify library playlists failed: {e}");
                                 (Vec::new(), true)
                             }
                         };
                         let (mut albums, mut albums_failed) = match sp_al {
-                            Ok(page) => (page.items.into_iter().map(|a| a.album.to_card()).collect(), false),
+                            Ok(cards) => (cards, false),
                             Err(e) => {
                                 log::warn!("Spotify library albums failed: {e}");
                                 (Vec::new(), true)
@@ -1481,6 +1718,8 @@ impl Backend {
                     }
                 }
                 Req::SpotifyLoginCookie(sp_dc) => {
+                    let _ = crate::vault::set("spotify sp_dc", &self.data_dir, sp_dc.as_bytes());
+                    *self.pathfinder.lock().await = None;
                     let access_token = crate::transfer::spotify::web_player_access_token(&sp_dc).await?;
                     let tokens = crate::spotify::auth::web_player_tokens(access_token, &sp_dc);
                     if let Ok(serialized) = serde_json::to_vec(&tokens) {
@@ -1488,15 +1727,32 @@ impl Backend {
                     }
                     let mut client = self.spotify.write().await;
                     client.set_tokens(Some(tokens));
-                    let user = get_me_or_fallback(&mut client).await?;
+                    drop(client);
+                    let user = if let Some(pf) = self.spotify_pathfinder().await
+                        && let Ok(acc) = pf.account().await
+                    {
+                        crate::spotify::UserProfile {
+                            id: "spotify".to_string(),
+                            display_name: (!acc.name.trim().is_empty()).then_some(acc.name).or_else(|| Some("Spotify".to_string())),
+                            email: None,
+                            country: None,
+                            product: None,
+                            images: Vec::new(),
+                        }
+                    } else {
+                        let mut client = self.spotify.write().await;
+                        get_me_or_fallback(&mut client).await?
+                    };
                     Resp::SpotifyLoggedIn(user)
                 }
                 Req::SpotifyCancelAuth => Resp::SpotifyAuthCancelled,
                 Req::SpotifyLogout => {
                     self.spotify_remote.store(false, Ordering::Relaxed);
+                    *self.pathfinder.lock().await = None;
                     let mut client = self.spotify.write().await;
                     client.set_tokens(None);
                     let _ = crate::vault::delete("spotify_tokens", &self.data_dir);
+                    let _ = crate::vault::delete("spotify sp_dc", &self.data_dir);
                     crate::login::forget(&self.data_dir.join("webview-spotify"));
                     Resp::SpotifyLoggedOut
                 }
