@@ -182,9 +182,12 @@ impl LocalMusicStore {
             serde_json::to_vec(data).map_err(|error| StoreError::Decode(error.to_string()))?;
         let temp = self.path.with_extension("json.tmp");
         let write_res = (|| -> std::io::Result<()> {
-            let mut file = File::create(&temp)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
+            {
+                let mut file = File::create(&temp)?;
+                file.write_all(&bytes)?;
+                file.sync_all()?;
+            }
+            // Close the temp handle before ReplaceFileW, which requires exclusive access on Windows.
             replace_store_file(&temp, &self.path)
         })();
         if let Err(error) = write_res {

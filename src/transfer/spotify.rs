@@ -151,8 +151,9 @@ pub struct Account {
 
 pub struct Client {
     http: reqwest::Client,
-    access_token: String,
-    client_token: String,
+    sp_dc: Option<String>,
+    tokens: tokio::sync::RwLock<(String, String)>,
+    refresh_lock: tokio::sync::Mutex<()>,
     client_version: String,
     device_id: String,
     hashes: Hashes,
@@ -197,33 +198,66 @@ impl Client {
         let (token, hashes) = tokio::try_join!(access_token(&http, sp_dc, &device_id), query_hashes(&http, &bundle, data_dir))?;
         let (access_token, client_id) = token;
         let client_token = client_token(&http, &client_version, &client_id, &device_id).await?;
-        Ok(Self { http, access_token, client_token, client_version, device_id, hashes })
+        Ok(Self {
+            http,
+            sp_dc: sp_dc.map(str::to_owned),
+            tokens: tokio::sync::RwLock::new((access_token, client_token)),
+            refresh_lock: tokio::sync::Mutex::new(()),
+            client_version,
+            device_id,
+            hashes,
+        })
+    }
+
+    async fn tokens(&self) -> (String, String) {
+        self.tokens.read().await.clone()
+    }
+
+    /// Re-mint web-player access & client tokens once when a 401 signals expiry.
+    async fn refresh_tokens(&self, stale_access: &str) -> Result<(String, String)> {
+        let _guard = self.refresh_lock.lock().await;
+        let current = self.tokens.read().await.clone();
+        if current.0 != stale_access {
+            return Ok(current);
+        }
+        let (new_access, client_id) = access_token(&self.http, self.sp_dc.as_deref(), &self.device_id).await?;
+        let new_client = client_token(&self.http, &self.client_version, &client_id, &self.device_id).await?;
+        let pair = (new_access, new_client);
+        *self.tokens.write().await = pair.clone();
+        log::info!("Spotify Pathfinder session token refreshed after 401");
+        Ok(pair)
     }
 
     fn hash(&self, operation: &str) -> Result<&str> {
         self.hashes.ops.get(operation).map(String::as_str).ok_or_else(|| anyhow!("couldn't find Spotify's {operation} query"))
     }
 
-    /// One persisted GraphQL query, retried on server errors and rate limits.
+    /// One persisted GraphQL query, retried on expired tokens, server errors and rate limits.
     async fn query(&self, operation: &str, variables: Value) -> Result<Value> {
         let extensions = json!({"persistedQuery": {"version": 1, "sha256Hash": self.hash(operation)?}});
         let mut tries = 0;
+        let mut refreshed = false;
         loop {
+            let (access_token, client_token) = self.tokens().await;
             let resp = self
                 .http
                 .post("https://api-partner.spotify.com/pathfinder/v1/query")
                 .query(&[("operationName", operation), ("variables", &variables.to_string()), ("extensions", &extensions.to_string())])
-                .bearer_auth(&self.access_token)
-                .header("Client-Token", &self.client_token)
+                .bearer_auth(&access_token)
+                .header("Client-Token", &client_token)
                 .header("Spotify-App-Version", &self.client_version)
                 .header("Accept-Language", "en")
                 .header("Content-Length", "0")
                 .send()
                 .await;
-            tries += 1;
             match resp.and_then(|r| r.error_for_status()) {
                 Ok(r) => return Ok(r.json().await?),
-                Err(e) if tries < 3 && e.status().is_none_or(|s| s.is_server_error() || s.as_u16() == 429) => {
+                Err(e) if !refreshed && e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => {
+                    refreshed = true;
+                    self.refresh_tokens(&access_token).await?;
+                }
+                Err(e) if tries < 2 && e.status().is_none_or(|s| s.is_server_error() || s.as_u16() == 429) => {
+                    tries += 1;
                     tokio::time::sleep(std::time::Duration::from_millis(500 * tries)).await;
                 }
                 Err(e) => return Err(e).with_context(|| format!("Spotify's {operation} query failed")),
@@ -267,7 +301,19 @@ impl Client {
         let mut out = Vec::new();
         let mut url = Some("https://api.spotify.com/v1/me/playlists?limit=50".to_owned());
         while let Some(u) = url.take() {
-            let page: Value = self.http.get(&u).bearer_auth(&self.access_token).send().await?.error_for_status()?.json().await?;
+            let mut refreshed = false;
+            let page: Value = loop {
+                let (access_token, _) = self.tokens().await;
+                let resp = self.http.get(&u).bearer_auth(&access_token).send().await;
+                match resp.and_then(|r| r.error_for_status()) {
+                    Ok(r) => break r.json().await?,
+                    Err(e) if !refreshed && e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => {
+                        refreshed = true;
+                        self.refresh_tokens(&access_token).await?;
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            };
             for p in page["items"].as_array().into_iter().flatten() {
                 let (Some(id), Some(name)) = (p["id"].as_str(), p["name"].as_str()) else { continue };
                 out.push(Entry {
