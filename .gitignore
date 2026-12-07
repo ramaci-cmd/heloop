@@ -18,5 +18,9 @@ release.keystore
 # Android build outputs & local logs
 android/.gradle/
 android/app/build/
+android/build/
 *.apk
 out.log
+screenshots/
+graphify-out/
+.repo-map/
