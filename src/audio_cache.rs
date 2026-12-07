@@ -160,13 +160,43 @@ fn safe_name(id: &str, ext: &str) -> String {
     format!("{clean}.{ext}")
 }
 
+fn replace_index_file(tmp: &Path, index: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{MoveFileExW, ReplaceFileW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, REPLACE_FILE_FLAGS};
+
+        let tmp_wide: Vec<u16> = tmp.as_os_str().encode_wide().chain(Some(0)).collect();
+        let index_wide: Vec<u16> = index.as_os_str().encode_wide().chain(Some(0)).collect();
+        if index.exists() {
+            unsafe { ReplaceFileW(PCWSTR(index_wide.as_ptr()), PCWSTR(tmp_wide.as_ptr()), PCWSTR::null(), REPLACE_FILE_FLAGS(0), None, None) }
+                .map_err(std::io::Error::other)
+        } else {
+            unsafe { MoveFileExW(PCWSTR(tmp_wide.as_ptr()), PCWSTR(index_wide.as_ptr()), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) }
+                .map_err(std::io::Error::other)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(tmp, index)
+    }
+}
+
 fn save_index(st: &State) {
     if st.index_file.as_os_str().is_empty() {
         return;
     }
     let _ = std::fs::create_dir_all(&st.dir);
     if let Ok(json) = serde_json::to_vec(&st.entries) {
-        let _ = std::fs::write(&st.index_file, json);
+        let tmp = st.index_file.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            if replace_index_file(&tmp, &st.index_file).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
 }
 
@@ -332,9 +362,36 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("notmusic_audio_cache_test_{name}_{}", std::process::id()));
+        let p = std::env::current_dir().unwrap().join(format!(".notmusic_audio_cache_test_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         p
+    }
+
+    #[test]
+    fn index_save_roundtrips_and_failed_temp_write_preserves_previous_index() {
+        let dir = temp_dir("index_atomic");
+        std::fs::create_dir_all(dir.join("cache").join("audio")).unwrap();
+        let index = dir.join("cache").join("audio").join("index.json");
+        let saved = br#"{}"#;
+        std::fs::write(&index, saved).unwrap();
+        let st = State {
+            dir: index.parent().unwrap().to_path_buf(),
+            index_file: index.clone(),
+            max_bytes: 200,
+            entries: HashMap::new(),
+            seq: 0,
+        };
+        assert!(serde_json::from_slice::<HashMap<String, Entry>>(saved).is_ok());
+        save_index(&st);
+        assert_eq!(std::fs::read(&index).unwrap(), saved);
+        assert!(!index.with_extension("json.tmp").exists());
+
+        let tmp = index.with_extension("json.tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        save_index(&st);
+        assert_eq!(std::fs::read(&index).unwrap(), saved);
+        std::fs::remove_dir_all(tmp).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

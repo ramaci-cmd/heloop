@@ -117,6 +117,14 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64, only: Opti
         // Keep text readable: darken toward the bottom and under the sidebar.
         vgradient(&painter, screen, theme::shade(0.12), theme::shade(0.55));
     }
+    // Apple HIG: fade-in (~300 ms ease-out) when window is restored from minimise/tray.
+    // This prevents the black frame that egui paints before the first full repaint.
+    let restore_secs = app.secs_since_restore(now);
+    if restore_secs < 0.3 {
+        let alpha = 1.0 - theme::ease_in_out((restore_secs / 0.3) as f32);
+        painter.rect_filled(screen, 0.0, Color32::from_black_alpha((alpha * 255.0) as u8));
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+    }
     // Signature Nuvia graph-paper grid pattern rendered over the canvas washes
     let grid_color = if light { theme::nuvia::BG_GRID } else { theme::nuvia::BG_GRID_DARK };
     theme::nuvia::paint_grid(&painter, screen, 30.0, grid_color);

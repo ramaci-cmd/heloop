@@ -14,3 +14,9 @@ Icon?
 *.jks
 *.key
 release.keystore
+
+# Android build outputs & local logs
+android/.gradle/
+android/app/build/
+*.apk
+out.log

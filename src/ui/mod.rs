@@ -345,6 +345,9 @@ pub struct App {
     lastfm_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
     /// The play generation Last.fm last heard about, and whether it was scrobbled.
     scrobble: Option<(u64, bool)>,
+    local_store: crate::local_data::LocalMusicStore,
+    local_data: crate::local_data::LocalMusicData,
+    listen_tracker: crate::local_data::ListenTracker,
     /// Last session's song, restored paused: Play starts it from here.
     resume_at: Option<Duration>,
     /// That song came from another device's queue, so playing it here is a new play.
@@ -511,6 +514,10 @@ pub struct App {
     /// Throttle FPS, animations, shaders, and motion decoding when minimized or unfocused.
     pub bg_power_saver: bool,
     pub bg_throttled: bool,
+    /// Frames since window lost focus; hysteresis prevents 1-frame throttle on Alt+Tab.
+    unfocus_frames: u8,
+    /// egui time when window last became visible (tray→normal, minimize→restore).
+    restore_time: f64,
     /// Skip the parts of music videos SponsorBlock marks as not music.
     sponsorblock: bool,
     /// Crossfade between songs, and over how many seconds.
@@ -715,6 +722,14 @@ impl App {
                 crate::discord::Discord::spawn(backend.http(), backend.data_dir().to_path_buf(), Arc::new(move || b.wake()))
             })
             .flatten();
+        let local_store = crate::local_data::LocalMusicStore::new(backend.data_dir());
+        let local_data = match local_store.load() {
+            Ok(data) => data,
+            Err(e) => {
+                log::warn!("Failed to load local music data: {e}");
+                Default::default()
+            }
+        };
         let mut app = Self {
             backend,
             audio,
@@ -730,6 +745,9 @@ impl App {
             lastfm_busy: Default::default(),
             lastfm_result: Default::default(),
             scrobble: None,
+            local_store,
+            local_data,
+            listen_tracker: Default::default(),
             resume_at: None,
             resume_counts: false,
             listened_at: 0,
@@ -879,6 +897,8 @@ impl App {
             reduced_motion: get("reduced_motion").is_some_and(|v| v == "1"),
             bg_power_saver: get("bg_power_saver").is_none_or(|v| v == "1"),
             bg_throttled: false,
+            unfocus_frames: 0,
+            restore_time: f64::NEG_INFINITY,
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             crossfade: get("crossfade").is_some_and(|v| v == "1"),
             automix: get("automix").is_some_and(|v| v == "1"),
@@ -1238,6 +1258,12 @@ impl App {
         }
     }
 
+    /// Seconds since the window last became visible (tray→normal, minimize→restore).
+    /// Used by shell to drive fade-in on re-focus (Apple HIG: ~300 ms ease-out).
+    pub fn secs_since_restore(&self, now: f64) -> f64 {
+        now - self.restore_time
+    }
+
     pub fn tick_adaptive_perf(&mut self, now: f64) {
         if self.perf_mode != PerfMode::Adaptive {
             return;
@@ -1391,7 +1417,20 @@ impl eframe::App for App {
         let (focused, minimized) = ctx.input(|i| (i.focused, i.viewport().minimized == Some(true)));
         let android_background = cfg!(target_os = "android") && !focused;
         self.window_hidden = self.tray.is_some() || minimized || android_background;
-        self.bg_throttled = self.bg_power_saver && (self.window_hidden || !focused);
+        // Hysteresis: only throttle after 10 consecutive unfocused frames to avoid
+        // freezing animations during the brief unfocus that happens on Alt+Tab.
+        // shortcut: 10-frame (~167 ms at 60 fps) grace period; tune if still blinking
+        if focused || self.window_hidden {
+            self.unfocus_frames = 0;
+        } else {
+            self.unfocus_frames = self.unfocus_frames.saturating_add(1);
+        }
+        self.bg_throttled = self.bg_power_saver && (self.window_hidden || self.unfocus_frames > 10);
+        // Track when window becomes visible so shell can fade in cleanly.
+        if prev_hidden && !self.window_hidden {
+            self.restore_time = now;
+            ctx.request_repaint(); // immediate repaint to avoid black frame on restore
+        }
         if self.bg_throttled && !self.apple_motion.is_empty() {
             self.apple_motion.clear();
         }
@@ -1403,6 +1442,7 @@ impl eframe::App for App {
         }
         self.sync_discord();
         self.sync_lastfm();
+        self.sync_local_listen(now);
         self.sync_server_queue(ctx, now);
         self.tick_updates(ctx, now);
         let np = widgets::NowPlaying {
@@ -1994,6 +2034,15 @@ pub fn fmt_time(secs: u32) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
+pub(super) fn track_provider(spotify_remote: bool, id: &str) -> &'static str {
+    let raw = id.strip_prefix("spotify:track:").unwrap_or(id);
+    if spotify_remote || (raw.len() == 22 && raw.bytes().all(|b| b.is_ascii_alphanumeric())) {
+        "spotify"
+    } else {
+        "ytmusic"
+    }
+}
+
 #[cfg(test)]
 mod session_tests {
     use super::*;
@@ -2010,5 +2059,21 @@ mod session_tests {
         let video = Track { music_video: true, ..s.queue[0].clone() };
         let back: Track = serde_json::from_str(&serde_json::to_string(&video).unwrap()).unwrap();
         assert!(back.music_video);
+    }
+
+    #[test]
+    fn malformed_or_out_of_range_session_is_rejected() {
+        assert!(serde_json::from_str::<Session>("not-json").is_err());
+        let oob = r#"{"queue":[{"id":"a","title":"A","artists":[],"album":null,"duration":null,"thumbs":[],"track_nr":null,"plays":null}],"index":5,"position_ms":0,"duration_ms":0}"#;
+        let s: Session = serde_json::from_str(oob).unwrap();
+        assert!(s.queue.get(s.index).is_none());
+    }
+
+    #[test]
+    fn track_provider_identifies_spotify_and_ytm_explicitly() {
+        assert_eq!(track_provider(false, "spotify:track:4cOdK2wGLETKBW3PvgPWqT"), "spotify");
+        assert_eq!(track_provider(false, "4cOdK2wGLETKBW3PvgPWqT"), "spotify");
+        assert_eq!(track_provider(false, "dQw4w9WgXcQ"), "ytmusic");
+        assert_eq!(track_provider(true, "dQw4w9WgXcQ"), "spotify");
     }
 }

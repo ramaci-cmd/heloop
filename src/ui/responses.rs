@@ -191,7 +191,12 @@ impl App {
                     h.loading_more = None;
                 }
             }
-            Resp::Explore(e) => {
+            Resp::Explore(mut e) => {
+                let now_unix = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                e.top = rerank_explore_tracks(e.top, &self.local_data, now_unix);
                 self.explore = Some(e);
                 self.loading = false;
             }
@@ -390,9 +395,22 @@ impl App {
             }
             Resp::Liked { video_id, like } => {
                 self.lists.edits.confirm_likes(std::slice::from_ref(&video_id), &[]);
+                let provider = super::track_provider(false, &video_id);
+                let fav_key = format!("{provider}:{video_id}");
                 if like {
-                    self.liked.insert(video_id);
+                    self.liked.insert(video_id.clone());
+                    self.local_data.favorites.insert(fav_key);
+                } else {
+                    self.liked.remove(&video_id);
+                    self.local_data.favorites.remove(&fav_key);
                 }
+                self.explore = None;
+                let store = self.local_store.clone();
+                self.backend.spawn(async move {
+                    if let Err(e) = store.set_favorite(provider, &video_id, like) {
+                        log::warn!("local favorite save failed: {e}");
+                    }
+                });
             }
             Resp::QuickPicksMore { seed, tracks } => {
                 if let Some(h) = &mut self.home {
@@ -498,6 +516,9 @@ impl App {
             Resp::LoggedIn(v) => self.on_logged_in(v, now),
             Resp::SpotifyAuthStarted => {
                 self.toast("Opening Spotify sign-in in your browser…");
+            }
+            Resp::SpotifyAuthCancelled => {
+                self.spotify_signing_in = false;
             }
             Resp::SpotifyLoggedIn(user) => {
                 let interactive = std::mem::take(&mut self.spotify_signing_in);
@@ -735,9 +756,54 @@ fn account_block(msg: &str, logged_in: bool) -> Option<&'static str> {
     }
 }
 
+fn rerank_explore_tracks(
+    mut tracks: Vec<Track>,
+    local_data: &crate::local_data::LocalMusicData,
+    now_unix: i64,
+) -> Vec<Track> {
+    let meta: Vec<_> = tracks
+        .iter()
+        .map(|t| crate::recommendation::ProviderTrack::new("ytmusic", t))
+        .collect();
+    let profile = crate::recommendation::analyze_listening(local_data, &meta, now_unix);
+    let ranked = crate::recommendation::rank_personalized(&profile, &meta, tracks.len());
+    if ranked.is_empty() {
+        return tracks;
+    }
+    let mut ordered = Vec::with_capacity(tracks.len());
+    let mut chosen = HashSet::new();
+    for (item, _) in ranked {
+        if chosen.insert(item.track.id.clone()) {
+            ordered.push(item.track.clone());
+        }
+    }
+    for track in tracks.drain(..) {
+        if chosen.insert(track.id.clone()) {
+            ordered.push(track);
+        }
+    }
+    ordered
+}
+
 #[cfg(test)]
 mod account_block_tests {
-    use super::account_block;
+    use super::{account_block, rerank_explore_tracks};
+    use crate::local_data::{ListeningRecord, LocalMusicData};
+    use crate::model::{Link, Track};
+
+    fn make_track(id: &str, artist_id: &str) -> Track {
+        Track {
+            id: id.into(),
+            title: id.into(),
+            artists: vec![Link { name: artist_id.into(), id: Some(artist_id.into()) }],
+            album: None,
+            duration: None,
+            thumbs: vec![],
+            track_nr: None,
+            plays: None,
+            music_video: false,
+        }
+    }
 
     #[test]
     fn account_errors_stop_instead_of_skipping() {
@@ -745,5 +811,30 @@ mod account_block_tests {
         assert!(account_block("sign in to play this song", true).is_none());
         assert!(account_block("This video is only available to Music Premium members", true).is_some());
         assert!(account_block("decode: end of stream", false).is_none());
+    }
+
+    #[test]
+    fn explore_rerank_reflects_local_likes_and_listens_and_handles_empty() {
+        let candidates = vec![
+            make_track("t1", "a1"),
+            make_track("t2", "a2"),
+            make_track("t3", "a3"),
+        ];
+        // No local signal: preserves original order without fabricating candidates.
+        let unchanged = rerank_explore_tracks(candidates.clone(), &LocalMusicData::default(), 1_000_000);
+        assert_eq!(unchanged.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t1", "t2", "t3"]);
+        assert!(rerank_explore_tracks(Vec::new(), &LocalMusicData::default(), 1_000_000).is_empty());
+
+        // Liking t3 and listening to t2 promotes t3 then t2 ahead of t1.
+        let mut data = LocalMusicData::default();
+        data.favorites.insert("ytmusic:t3".into());
+        data.history.push(ListeningRecord {
+            provider: "ytmusic".into(),
+            track_id: "t2".into(),
+            played_at_unix: 999_000,
+            listened_seconds: 45,
+        });
+        let ranked = rerank_explore_tracks(candidates, &data, 1_000_000);
+        assert_eq!(ranked.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t3", "t2", "t1"]);
     }
 }

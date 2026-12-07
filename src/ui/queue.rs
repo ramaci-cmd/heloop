@@ -167,6 +167,28 @@ impl Queue {
         true
     }
 
+    /// Move a queued song, keeping the current song selected by identity.
+    pub fn move_track(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.tracks.len() || to >= self.tracks.len() || from == to || Some(from) == self.index {
+            return false;
+        }
+        let current = self.index;
+        let track = self.tracks.remove(from);
+        self.tracks.insert(to, track);
+        self.index = current.map(|i| {
+            if i == from {
+                to
+            } else if from < i && i <= to {
+                i - 1
+            } else if to <= i && i < from {
+                i + 1
+            } else {
+                i
+            }
+        });
+        true
+    }
+
     /// Take song `i` out, unless it's the one playing.
     pub fn remove(&mut self, i: usize) {
         if i < self.tracks.len() && Some(i) != self.index {
@@ -326,6 +348,20 @@ mod tests {
         q.remove(1);
         q.remove(5);
         assert_eq!(ids(&q), ["b", "c"]);
+    }
+
+    #[test]
+    fn reordering_upcoming_tracks_keeps_current_selection_stable() {
+        let mut q = queue(&["a", "b", "c", "d"], 2, Repeat::Off);
+        assert!(!q.move_track(2, 0), "cannot move the track currently playing");
+        assert!(q.move_track(3, 0));
+        assert_eq!(ids(&q), ["d", "a", "b", "c"]);
+        assert_eq!(q.current().unwrap().id, "c");
+        assert!(q.move_track(0, 3));
+        assert_eq!(ids(&q), ["a", "b", "c", "d"]);
+        assert_eq!(q.current().unwrap().id, "c");
+        assert!(!q.move_track(0, 9));
+        assert!(!q.move_track(1, 1));
     }
 
     #[test]

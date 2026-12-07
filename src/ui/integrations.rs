@@ -207,6 +207,40 @@ impl App {
         }
     }
 
+    pub(super) fn sync_local_listen(&mut self, now: f64) {
+        let playing = self.playing() && !self.buffering;
+        let (generation, provider, track_id, duration) = match self.playing_track() {
+            Some(t) => (
+                self.generation,
+                super::track_provider(self.backend.is_spotify_remote(), &t.id),
+                t.id.clone(),
+                t.duration,
+            ),
+            None => (0, "", String::new(), None),
+        };
+        let now_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        if let Some(rec) = self
+            .listen_tracker
+            .tick(generation, provider, &track_id, playing, duration, now, now_unix)
+        {
+            self.local_data.history.push(rec.clone());
+            if self.local_data.history.len() > 10_000 {
+                let extra = self.local_data.history.len() - 10_000;
+                self.local_data.history.drain(..extra);
+            }
+            self.explore = None;
+            let store = self.local_store.clone();
+            self.backend.spawn(async move {
+                if let Err(e) = store.record_listen(rec) {
+                    log::warn!("local listening record save failed: {e}");
+                }
+            });
+        }
+    }
+
     pub(super) fn lastfm_sign_in(&mut self) {
         if self.lastfm_busy.swap(true, Ordering::Relaxed) {
             return;

@@ -436,6 +436,30 @@ fn split_artists(s: &str) -> Vec<String> {
     s.split([',', ';']).map(str::trim).filter(|a| !a.is_empty()).map(str::to_owned).collect()
 }
 
+/// Exchanges a captured `sp_dc` cookie for a Spotify Web Player Bearer token without a Developer App.
+pub async fn web_player_access_token(sp_dc: &str) -> Result<String> {
+    let http = crate::proxy::apply(reqwest::Client::builder())
+        .user_agent(UA)
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(20))
+        .build()?;
+    let device_id = http
+        .get("https://open.spotify.com")
+        .send()
+        .await
+        .ok()
+        .and_then(|r| {
+            r.headers()
+                .get_all("set-cookie")
+                .iter()
+                .filter_map(|v| v.to_str().ok()?.strip_prefix("sp_t=")?.split(';').next().map(str::to_owned))
+                .next()
+        })
+        .unwrap_or_default();
+    let (token, _) = access_token(&http, Some(sp_dc), &device_id).await?;
+    Ok(token)
+}
+
 async fn access_token(http: &reqwest::Client, sp_dc: Option<&str>, device_id: &str) -> Result<(String, String)> {
     let (version, secret) = totp_secret(http).await;
     let totp = totp(&secret, SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs());

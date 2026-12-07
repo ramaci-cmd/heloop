@@ -23,10 +23,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-const REPOSITORY: &str = "https://api.github.com/repos/fumakill4/notMusic";
-const LATEST: &str = "https://api.github.com/repos/fumakill4/notMusic/releases/latest";
-const ALL_RELEASES: &str = "https://api.github.com/repos/fumakill4/notMusic/releases";
-const BY_TAG: &str = "https://api.github.com/repos/fumakill4/notMusic/releases/tags/v";
+const REPOSITORY: &str = "https://api.github.com/repos/Langlenglung/notmusic-spotify";
+const LATEST: &str = "https://api.github.com/repos/Langlenglung/notmusic-spotify/releases/latest";
+const ALL_RELEASES: &str = "https://api.github.com/repos/Langlenglung/notmusic-spotify/releases";
+const BY_TAG: &str = "https://api.github.com/repos/Langlenglung/notmusic-spotify/releases/tags/v";
 pub const RELEASES: &str = "https://github.com/fumakill4/notMusic/releases";
 
 /// Release notes by version: `None` while fetching or when there are none.

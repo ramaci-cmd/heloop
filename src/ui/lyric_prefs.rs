@@ -169,11 +169,18 @@ pub struct Clock {
     shown: f64,
     wall: f64,
     playing: bool,
+    /// A seek can move either direction between audio samples; snap to it immediately.
+    seek_pending: bool,
 }
 
 impl Clock {
+    pub fn seek(&mut self) {
+        self.seek_pending = true;
+    }
+
     pub fn tick(&mut self, pos: f64, playing: bool, now: f64) -> f64 {
-        if !playing || !self.playing || self.wall == 0.0 {
+        if self.seek_pending || !playing || !self.playing || self.wall == 0.0 {
+            self.seek_pending = false;
             self.shown = pos;
         } else {
             let dt = (now - self.wall).max(0.0);
@@ -268,5 +275,7 @@ mod tests {
         assert!(b >= a && d >= b);
         // A seek snaps.
         assert_eq!(c.tick(50.0, true, 100.05), 50.0);
+        c.seek();
+        assert_eq!(c.tick(20.0, true, 100.066), 20.0);
     }
 }

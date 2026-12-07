@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 pub const DEFAULT_SPOTIFY_CLIENT_ID: &str = "0e8696d5a1fd46c9a35e406085aefce6";
 pub const DEFAULT_REDIRECT_URI: &str = "notmusic://callback";
 pub const DESKTOP_REDIRECT_URI: &str = "http://127.0.0.1:8989/callback";
+pub const WEB_PLAYER_REFRESH_PREFIX: &str = "sp_dc:";
 
 pub const SCOPES: &[&str] = &[
     "user-read-private",
@@ -21,6 +22,7 @@ pub const SCOPES: &[&str] = &[
     "user-modify-playback-state",
     "user-read-currently-playing",
     "user-library-read",
+    "user-top-read",
     "user-library-modify",
     "playlist-read-private",
     "playlist-read-collaborative",
@@ -156,6 +158,10 @@ impl std::fmt::Debug for AuthTokens {
 }
 
 impl AuthTokens {
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.scope.split_ascii_whitespace().any(|granted| granted == scope)
+    }
+
     /// True if token has expired or will expire within the next 60 seconds.
     pub fn is_expired(&self) -> bool {
         let now = now_secs();
@@ -281,12 +287,27 @@ pub async fn exchange_code(
     })
 }
 
-/// Refreshes an expired access token using the stored refresh token.
+pub fn web_player_tokens(access_token: String, sp_dc: &str) -> AuthTokens {
+    AuthTokens {
+        access_token,
+        refresh_token: format!("{WEB_PLAYER_REFRESH_PREFIX}{sp_dc}"),
+        expires_at: now_secs() + 3300,
+        token_type: "Bearer".to_string(),
+        scope: String::new(),
+    }
+}
+
+/// Refreshes an expired access token using the stored refresh token or `sp_dc` cookie.
 pub async fn refresh_access_token(
     http: &reqwest::Client,
     client_id: &str,
     current_tokens: &AuthTokens,
 ) -> Result<AuthTokens> {
+    if let Some(sp_dc) = current_tokens.refresh_token.strip_prefix(WEB_PLAYER_REFRESH_PREFIX) {
+        let access_token = crate::transfer::spotify::web_player_access_token(sp_dc).await?;
+        return Ok(web_player_tokens(access_token, sp_dc));
+    }
+
     let params = [
         ("grant_type", "refresh_token"),
         ("refresh_token", current_tokens.refresh_token.as_str()),
@@ -412,5 +433,13 @@ mod tests {
         assert!(!formatted.contains("secret_access"));
         assert!(!formatted.contains("secret_refresh"));
         assert!(formatted.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn test_web_player_tokens() {
+        let tokens = web_player_tokens("tok_123".into(), "cookie_xyz");
+        assert_eq!(tokens.access_token, "tok_123");
+        assert_eq!(tokens.refresh_token.strip_prefix(WEB_PLAYER_REFRESH_PREFIX), Some("cookie_xyz"));
+        assert!(!tokens.is_expired());
     }
 }

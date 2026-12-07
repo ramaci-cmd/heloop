@@ -367,6 +367,7 @@ impl App {
     pub(super) fn top_up(&mut self) {
         if self.autoplay && !self.radio_pending && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end()
             && let Some(t) = self.current().cloned()
+            && super::track_provider(self.backend.is_spotify_remote(), &t.id) != "spotify"
         {
             self.radio_pending = true;
             self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id });
@@ -386,6 +387,9 @@ impl App {
         }
         // What plays: a song version's segments are its own.
         let Some(video_id) = self.playing_id().map(str::to_owned) else { return };
+        if super::track_provider(self.backend.is_spotify_remote(), &video_id) == "spotify" {
+            return;
+        }
         self.backend.request(Req::Segments { video_id });
     }
 
@@ -471,7 +475,9 @@ impl App {
             return;
         }
 
-        if let Some(t) = self.queue.lookahead(1).cloned() {
+        if let Some(t) = self.queue.lookahead(1).cloned()
+            && super::track_provider(false, &t.id) != "spotify"
+        {
             let direct_gate_open = if self.hires_sources.is_empty() {
                 true
             } else {
@@ -485,6 +491,7 @@ impl App {
 
         if elapsed >= PREFETCH_DELAY
             && let Some(t2) = self.queue.lookahead(2).cloned()
+            && super::track_provider(false, &t2.id) != "spotify"
             && self.queue.lookahead(1).is_none_or(|t1| t1.id != t2.id)
             && self.warmed_for.as_ref() != Some(&(self.generation, t2.id.clone()))
         {
@@ -517,6 +524,12 @@ impl App {
     }
 
     pub(super) fn seek_to(&mut self, at: Duration) {
+        let at = clamp_seek(at, self.audio.status.duration());
+        if self.backend.is_spotify_remote() {
+            self.backend.request(Req::SpotifySeek { position_ms: at.as_millis() as u64 });
+            self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
+            return;
+        }
         if self.resume_at.is_some() {
             // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
             self.resume_at = Some(at);
@@ -541,6 +554,22 @@ impl App {
             return;
         }
         let playing = self.playing();
+        if self.backend.is_spotify_remote() {
+            if playing {
+                self.backend.request(Req::SpotifyPause);
+                self.audio.status.playing.store(false, Ordering::Relaxed);
+            } else if let Some(track) = self.current() {
+                let uri = if track.id.starts_with("spotify:track:") {
+                    track.id.clone()
+                } else {
+                    format!("spotify:track:{}", track.id)
+                };
+                let pos_ms = self.audio.status.position().as_millis() as u64;
+                self.backend.request(Req::SpotifyPlay { uri, position_ms: Some(pos_ms) });
+                self.audio.status.playing.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
         // The media controls catch up in `logic` once the player has switched.
         self.audio.send(if playing { AudioCmd::Pause } else { AudioCmd::Resume });
     }
@@ -556,6 +585,25 @@ impl App {
     }
 }
 
+fn clamp_seek(at: Duration, duration: Option<Duration>) -> Duration {
+    match duration {
+        Some(dur) if at > dur => dur,
+        _ => at,
+    }
+}
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seek_is_clamped_to_known_duration() {
+        assert_eq!(clamp_seek(Duration::from_secs(200), Some(Duration::from_secs(180))), Duration::from_secs(180));
+        assert_eq!(clamp_seek(Duration::from_secs(45), Some(Duration::from_secs(180))), Duration::from_secs(45));
+        assert_eq!(clamp_seek(Duration::from_secs(45), None), Duration::from_secs(45));
+    }
 }

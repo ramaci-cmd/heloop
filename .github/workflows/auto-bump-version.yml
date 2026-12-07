@@ -1,0 +1,66 @@
+name: Auto Bump Version
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  bump:
+    if: github.actor != 'github-actions[bot]' && !startsWith(github.event.head_commit.message, 'chore(release):')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Bump patch version
+        id: bump
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re
+
+          cargo_path = pathlib.Path("Cargo.toml")
+          cargo = cargo_path.read_text(encoding="utf-8")
+          m = re.search(r'(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"', cargo)
+          if not m:
+              raise SystemExit("version not found in Cargo.toml")
+          major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3)) + 1
+          new_ver = f"{major}.{minor}.{patch}"
+          cargo_new = cargo[:m.start()] + f'version = "{new_ver}"' + cargo[m.end():]
+          cargo_path.write_text(cargo_new, encoding="utf-8")
+
+          gradle_path = pathlib.Path("android/app/build.gradle")
+          if gradle_path.exists():
+              gradle = gradle_path.read_text(encoding="utf-8")
+              gradle = re.sub(
+                  r'(versionCode\s+)(\d+)',
+                  lambda gm: f"{gm.group(1)}{int(gm.group(2)) + 1}",
+                  gradle,
+                  count=1,
+              )
+              gradle = re.sub(
+                  r'(versionName\s+")[^"]+(")',
+                  rf'\g<1>{new_ver}\g<2>',
+                  gradle,
+                  count=1,
+              )
+              gradle_path.write_text(gradle, encoding="utf-8")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={new_ver}\n")
+          print(f"Bumped to {new_ver}")
+          PY
+
+      - name: Commit and tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml android/app/build.gradle
+          git commit -m "chore(release): bump version to v${{ steps.bump.outputs.version }} [skip ci]"
+          git tag "v${{ steps.bump.outputs.version }}"
+          git push origin HEAD:main --follow-tags

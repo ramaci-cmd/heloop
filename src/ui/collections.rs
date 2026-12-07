@@ -178,6 +178,7 @@ impl App {
 
     pub(super) fn preferred_artist_ids(&self) -> Vec<String> {
         let mut ids = HashSet::new();
+        let mut meta_tracks = Vec::new();
         if let Some(home) = &self.home {
             for shelf in &home.shelves {
                 if shelf.title != "Listen again" && shelf.title != "Quick picks" { continue; }
@@ -187,16 +188,39 @@ impl App {
                             ids.extend(card.links.iter().filter_map(|link| link.id.clone()));
                             if let Target::Song(track) = &card.target {
                                 ids.extend(track.artists.iter().filter_map(|artist| artist.id.clone()));
+                                meta_tracks.push(track.clone());
                             }
                         }
                     }
                     ShelfKind::Songs { tracks, .. } => {
                         for track in tracks {
                             ids.extend(track.artists.iter().filter_map(|artist| artist.id.clone()));
+                            meta_tracks.push(track.clone());
                         }
                     }
                 }
             }
+        }
+        for track in &self.queue.tracks {
+            meta_tracks.push(track.clone());
+        }
+        let now_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let tagged: Vec<_> = meta_tracks
+            .iter()
+            .map(|t| crate::recommendation::ProviderTrack::new(super::track_provider(false, &t.id), t))
+            .collect();
+        let profile = crate::recommendation::analyze_listening(&self.local_data, &tagged, now_unix);
+        let mut weighted: Vec<_> = profile
+            .artist_weights
+            .into_iter()
+            .filter(|((provider, id), _)| provider == "ytmusic" && !id.starts_with("name:"))
+            .collect();
+        weighted.sort_by(|a, b| b.1.cmp(&a.1));
+        for ((_, artist_id), _) in weighted.into_iter().take(12) {
+            ids.insert(artist_id);
         }
         ids.into_iter().collect()
     }

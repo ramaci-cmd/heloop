@@ -1,9 +1,9 @@
 [package]
 name = "notmusic"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/fumakill4/notMusic"
+repository = "https://github.com/Langlenglung/notmusic-spotify"
 description = "notMusic native Rust music player"
 
 [lib]

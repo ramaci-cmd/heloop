@@ -78,13 +78,34 @@ impl App {
         if self.spotify_signing_in {
             return;
         }
-        #[cfg(target_os = "android")]
-        let redirect_uri = crate::spotify::DEFAULT_REDIRECT_URI.to_string();
-        #[cfg(not(target_os = "android"))]
-        let redirect_uri = crate::spotify::auth::DESKTOP_REDIRECT_URI.to_string();
-
+        let has_custom_id = !self.spotify_client_id.trim().is_empty()
+            || std::env::var("SPOTIFY_CLIENT_ID").ok().is_some_and(|s| !s.trim().is_empty());
         self.spotify_signing_in = true;
-        self.backend.request(Req::SpotifyStartAuth { redirect_uri });
+
+        if has_custom_id {
+            #[cfg(target_os = "android")]
+            let redirect_uri = crate::spotify::DEFAULT_REDIRECT_URI.to_string();
+            #[cfg(not(target_os = "android"))]
+            let redirect_uri = crate::spotify::auth::DESKTOP_REDIRECT_URI.to_string();
+            self.backend.request(Req::SpotifyStartAuth { redirect_uri });
+        } else {
+            let (backend, xfer, ctx) = (self.backend.clone(), self.transfer.clone(), ctx.clone());
+            crate::login::spawn(crate::login::Site::Spotify, xfer.spotify_profile(), move |outcome| {
+                match outcome {
+                    crate::login::Outcome::Cookie(sp_dc) => {
+                        backend.request(Req::SpotifyLoginCookie(sp_dc.clone()));
+                        xfer.set_cookie(Some(sp_dc), &backend);
+                    }
+                    crate::login::Outcome::Cancelled => {
+                        backend.request(Req::SpotifyCancelAuth);
+                    }
+                    crate::login::Outcome::Failed(e) => {
+                        backend.report_error(format!("Spotify sign-in window failed: {e}"));
+                    }
+                }
+                ctx.request_repaint();
+            });
+        }
         ctx.request_repaint();
     }
 

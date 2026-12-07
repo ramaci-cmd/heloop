@@ -47,6 +47,7 @@ pub struct SpotifyClient {
     http: Client,
     client_id: String,
     tokens: Option<AuthTokens>,
+    base_url: String,
 }
 
 impl SpotifyClient {
@@ -58,7 +59,14 @@ impl SpotifyClient {
                 .unwrap_or_default(),
             client_id,
             tokens,
+            base_url: SPOTIFY_API_BASE.to_string(),
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_base_url(mut self, base_url: String) -> Self {
+        self.base_url = base_url;
+        self
     }
 
     pub fn set_tokens(&mut self, tokens: Option<AuthTokens>) {
@@ -75,6 +83,10 @@ impl SpotifyClient {
 
     pub fn is_logged_in(&self) -> bool {
         self.tokens.is_some()
+    }
+
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.tokens.as_ref().is_some_and(|tokens| tokens.has_scope(scope))
     }
 
     /// Ensures a valid access token exists, refreshing automatically if expired.
@@ -103,53 +115,61 @@ impl SpotifyClient {
         let url = if path.starts_with("http") {
             path.to_string()
         } else {
-            format!("{SPOTIFY_API_BASE}{path}")
+            format!("{}{path}", self.base_url)
         };
 
-        let mut rb = self.http.request(method, &url)
-            .bearer_auth(token)
-            .header("Accept", "application/json");
+        let mut retried = false;
+        loop {
+            let mut rb = self.http.request(method.clone(), &url)
+                .bearer_auth(&token)
+                .header("Accept", "application/json");
 
-        if !query.is_empty() {
-            rb = rb.query(query);
+            if !query.is_empty() {
+                rb = rb.query(query);
+            }
+
+            if let Some(ref b) = body {
+                rb = rb.json(b);
+            }
+
+            let resp = rb.send().await.map_err(|e| SpotifyApiError::Network(e.to_string()))?;
+            let status = resp.status();
+
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                let retry_after = resp.headers()
+                    .get("Retry-After")
+                    .and_then(|h| h.to_str().ok())
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(2);
+                if !retried && retry_after <= 5 {
+                    retried = true;
+                    tokio::time::sleep(std::time::Duration::from_secs(retry_after.max(1))).await;
+                    continue;
+                }
+                return Err(SpotifyApiError::RateLimited { retry_after_secs: retry_after });
+            }
+
+            if status == StatusCode::UNAUTHORIZED {
+                return Err(SpotifyApiError::Unauthorized);
+            }
+
+            if status == StatusCode::NOT_FOUND {
+                let msg = resp.text().await.unwrap_or_default();
+                return Err(SpotifyApiError::NotFound(msg));
+            }
+
+            if status == StatusCode::FORBIDDEN {
+                let msg = resp.text().await.unwrap_or_default();
+                return Err(SpotifyApiError::Forbidden(msg));
+            }
+
+            if !status.is_success() {
+                let msg = resp.text().await.unwrap_or_default();
+                return Err(SpotifyApiError::ServerError { status: status.as_u16(), message: msg });
+            }
+
+            return Ok(resp);
         }
-
-        if let Some(b) = body {
-            rb = rb.json(&b);
-        }
-
-        let resp = rb.send().await.map_err(|e| SpotifyApiError::Network(e.to_string()))?;
-        let status = resp.status();
-
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            let retry_after = resp.headers()
-                .get("Retry-After")
-                .and_then(|h| h.to_str().ok())
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(2);
-            return Err(SpotifyApiError::RateLimited { retry_after_secs: retry_after });
-        }
-
-        if status == StatusCode::UNAUTHORIZED {
-            return Err(SpotifyApiError::Unauthorized);
-        }
-
-        if status == StatusCode::NOT_FOUND {
-            let msg = resp.text().await.unwrap_or_default();
-            return Err(SpotifyApiError::NotFound(msg));
-        }
-
-        if status == StatusCode::FORBIDDEN {
-            let msg = resp.text().await.unwrap_or_default();
-            return Err(SpotifyApiError::Forbidden(msg));
-        }
-
-        if status.is_server_error() {
-            let msg = resp.text().await.unwrap_or_default();
-            return Err(SpotifyApiError::ServerError { status: status.as_u16(), message: msg });
-        }
-
-        Ok(resp)
     }
 
     async fn get_json<T: DeserializeOwned>(&mut self, path: &str, query: &[(&str, &str)]) -> Result<T, SpotifyApiError> {
@@ -218,7 +238,37 @@ impl SpotifyClient {
         self.get_json(&format!("/playlists/{playlist_id}"), &[]).await
     }
 
+    pub async fn get_playlist_tracks(&mut self, playlist_id: &str, limit: u32, offset: u32) -> Result<Paging<PlaylistTrackItem>, SpotifyApiError> {
+        let limit_str = limit.to_string();
+        let offset_str = offset.to_string();
+        self.get_json(
+            &format!("/playlists/{playlist_id}/tracks"),
+            &[("limit", limit_str.as_str()), ("offset", offset_str.as_str())],
+        )
+        .await
+    }
+
+    pub async fn get_full_playlist(&mut self, playlist_id: &str) -> Result<SpotifyPlaylist, SpotifyApiError> {
+        let mut playlist = self.get_playlist(playlist_id).await?;
+        let mut offset = playlist.tracks.offset + playlist.tracks.items.len() as u32;
+        while playlist.tracks.next.is_some() && offset < playlist.tracks.total as u32 && playlist.tracks.items.len() < 2000 {
+            let page = self.get_playlist_tracks(playlist_id, 100, offset).await?;
+            if page.items.is_empty() {
+                break;
+            }
+            offset += page.items.len() as u32;
+            playlist.tracks.items.extend(page.items);
+            playlist.tracks.next = page.next;
+        }
+        Ok(playlist)
+    }
+
     // --- Library & Playlists ---
+
+    pub async fn get_top_tracks(&mut self, limit: u32) -> Result<Paging<SpotifyTrack>, SpotifyApiError> {
+        let limit_str = limit.to_string();
+        self.get_json("/me/top/tracks", &[("limit", limit_str.as_str()), ("time_range", "medium_term")]).await
+    }
 
     pub async fn get_saved_tracks(&mut self, limit: u32, offset: u32) -> Result<Paging<SavedTrackItem>, SpotifyApiError> {
         let limit_str = limit.to_string();
@@ -226,10 +276,63 @@ impl SpotifyClient {
         self.get_json("/me/tracks", &[("limit", limit_str.as_str()), ("offset", offset_str.as_str())]).await
     }
 
+    pub async fn get_all_saved_tracks(&mut self) -> Result<(Vec<SavedTrackItem>, u64), SpotifyApiError> {
+        let mut all = Vec::new();
+        let mut offset = 0u32;
+        let mut total = 0u64;
+        for _ in 0..20 {
+            let page = self.get_saved_tracks(50, offset).await?;
+            total = page.total;
+            let count = page.items.len() as u32;
+            all.extend(page.items);
+            if page.next.is_none() || count == 0 {
+                break;
+            }
+            offset += count;
+        }
+        Ok((all, total))
+    }
+
+    pub async fn get_saved_albums(&mut self, limit: u32, offset: u32) -> Result<Paging<SavedAlbumItem>, SpotifyApiError> {
+        let limit_str = limit.to_string();
+        let offset_str = offset.to_string();
+        self.get_json("/me/albums", &[("limit", limit_str.as_str()), ("offset", offset_str.as_str())]).await
+    }
+
+    pub async fn get_all_saved_albums(&mut self) -> Result<Vec<SavedAlbumItem>, SpotifyApiError> {
+        let mut all = Vec::new();
+        let mut offset = 0u32;
+        for _ in 0..20 {
+            let page = self.get_saved_albums(50, offset).await?;
+            let count = page.items.len() as u32;
+            all.extend(page.items);
+            if page.next.is_none() || count == 0 {
+                break;
+            }
+            offset += count;
+        }
+        Ok(all)
+    }
+
     pub async fn get_user_playlists(&mut self, limit: u32, offset: u32) -> Result<Paging<SpotifyPlaylistSimple>, SpotifyApiError> {
         let limit_str = limit.to_string();
         let offset_str = offset.to_string();
         self.get_json("/me/playlists", &[("limit", limit_str.as_str()), ("offset", offset_str.as_str())]).await
+    }
+
+    pub async fn get_all_user_playlists(&mut self) -> Result<Vec<SpotifyPlaylistSimple>, SpotifyApiError> {
+        let mut all = Vec::new();
+        let mut offset = 0u32;
+        for _ in 0..20 {
+            let page = self.get_user_playlists(50, offset).await?;
+            let count = page.items.len() as u32;
+            all.extend(page.items);
+            if page.next.is_none() || count == 0 {
+                break;
+            }
+            offset += count;
+        }
+        Ok(all)
     }
 
     pub async fn save_track(&mut self, track_id: &str) -> Result<(), SpotifyApiError> {
@@ -325,5 +428,183 @@ impl SpotifyClient {
         let vol_str = volume_percent.to_string();
         self.send_request(Method::PUT, "/me/player/volume", &[("volume_percent", &vol_str)], None).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn mock_server(responses: Vec<(&'static str, String)>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            for (status, body) in responses {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    fn test_client(base_url: String) -> SpotifyClient {
+        let tokens = AuthTokens {
+            access_token: "test-token".into(),
+            refresh_token: "refresh".into(),
+            expires_at: u64::MAX,
+            token_type: "Bearer".into(),
+            scope: "user-library-read playlist-read-private".into(),
+        };
+        SpotifyClient::new("cid".into(), Some(tokens)).with_base_url(base_url)
+    }
+
+    #[tokio::test]
+    async fn paginates_user_playlists_and_propagates_page_error() {
+        let page1 = json!({
+            "items": [{
+                "id": "1111111111111111111111",
+                "uri": "spotify:playlist:1111111111111111111111",
+                "name": "P1",
+                "description": null,
+                "images": [],
+                "owner": { "id": "u1", "display_name": "U1", "external_urls": {} },
+                "tracks": { "total": 1 },
+                "external_urls": {}
+            }],
+            "total": 2,
+            "limit": 50,
+            "offset": 0,
+            "next": "https://api.spotify.com/v1/me/playlists?offset=1",
+            "previous": null
+        })
+        .to_string();
+        let page2 = json!({
+            "items": [{
+                "id": "2222222222222222222222",
+                "uri": "spotify:playlist:2222222222222222222222",
+                "name": "P2",
+                "description": null,
+                "images": [],
+                "owner": { "id": "u1", "display_name": "U1", "external_urls": {} },
+                "tracks": { "total": 1 },
+                "external_urls": {}
+            }],
+            "total": 2,
+            "limit": 50,
+            "offset": 1,
+            "next": null,
+            "previous": null
+        })
+        .to_string();
+
+        let base = mock_server(vec![("200 OK", page1.clone()), ("200 OK", page2)]).await;
+        let mut client = test_client(base);
+        let all = client.get_all_user_playlists().await.unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1].name, "P2");
+
+        let base_err = mock_server(vec![("200 OK", page1), ("500 Internal Server Error", "boom".into())]).await;
+        let mut client_err = test_client(base_err);
+        assert!(matches!(
+            client_err.get_all_user_playlists().await,
+            Err(SpotifyApiError::ServerError { status: 500, .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn maps_bad_request_to_error() {
+        let base = mock_server(vec![("400 Bad Request", "bad".into())]).await;
+        let mut client = test_client(base);
+        assert!(matches!(
+            client.get_me().await,
+            Err(SpotifyApiError::ServerError { status: 400, .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn paginates_saved_tracks_and_handles_empty() {
+        let track_json = |id: &str, name: &str| {
+            json!({
+                "added_at": "2026-01-01T00:00:00Z",
+                "track": {
+                    "id": id,
+                    "uri": format!("spotify:track:{id}"),
+                    "name": name,
+                    "artists": [],
+                    "album": null,
+                    "duration_ms": 180000,
+                    "explicit": false,
+                    "track_number": 1,
+                    "popularity": 50,
+                    "preview_url": null,
+                    "external_urls": {},
+                    "is_playable": true
+                }
+            })
+        };
+        let p1 = json!({
+            "items": [track_json("1111111111111111111111", "S1")],
+            "total": 2,
+            "limit": 50,
+            "offset": 0,
+            "next": "https://api.spotify.com/v1/me/tracks?offset=1",
+            "previous": null
+        })
+        .to_string();
+        let p2 = json!({
+            "items": [track_json("2222222222222222222222", "S2")],
+            "total": 2,
+            "limit": 50,
+            "offset": 1,
+            "next": null,
+            "previous": null
+        })
+        .to_string();
+        let empty = json!({
+            "items": [],
+            "total": 0,
+            "limit": 50,
+            "offset": 0,
+            "next": null,
+            "previous": null
+        })
+        .to_string();
+
+        let base = mock_server(vec![("200 OK", p1), ("200 OK", p2), ("200 OK", empty)]).await;
+        let mut client = test_client(base);
+        let (items, total) = client.get_all_saved_tracks().await.unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[1].track.name, "S2");
+
+        let (empty_items, empty_total) = client.get_all_saved_tracks().await.unwrap();
+        assert_eq!(empty_total, 0);
+        assert!(empty_items.is_empty());
+    }
+
+    #[tokio::test]
+    async fn playlist_mutations_succeed_and_propagate_forbidden() {
+        let base = mock_server(vec![
+            ("201 Created", json!({"snapshot_id": "snap1"}).to_string()),
+            ("200 OK", json!({"snapshot_id": "snap2"}).to_string()),
+            ("403 Forbidden", "insufficient scope".into()),
+        ])
+        .await;
+        let mut client = test_client(base);
+        let uris = vec!["spotify:track:1111111111111111111111".to_string()];
+        client.add_tracks_to_playlist("1111111111111111111111", &uris).await.unwrap();
+        client.remove_tracks_from_playlist("1111111111111111111111", &uris).await.unwrap();
+        assert!(matches!(
+            client.add_tracks_to_playlist("1111111111111111111111", &uris).await,
+            Err(SpotifyApiError::Forbidden(_))
+        ));
     }
 }

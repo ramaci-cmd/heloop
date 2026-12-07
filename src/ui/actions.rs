@@ -98,6 +98,7 @@ impl App {
             }
             Action::Seek(secs) => {
                 self.seek_to(Duration::from_secs_f32(secs.max(0.0)));
+                self.lyric_clock.seek();
                 self.lyric_view.resume();
             }
             Action::Like(t, like) => {

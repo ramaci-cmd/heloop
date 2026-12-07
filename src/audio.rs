@@ -1733,4 +1733,23 @@ mod tests {
         assert!((norm_gain(&status, Some(&lossy)) - 0.432).abs() < 0.001);
         assert_eq!(mix_ms(&status, Some(Duration::from_secs(180))), 0);
     }
+
+    #[test]
+    fn position_smooth_stops_extrapolating_when_paused_and_duration_tracks_nonzero() {
+        let status = AudioStatus::default();
+        assert_eq!(status.duration(), None);
+        status.duration_ms.store(120_000, Ordering::Relaxed);
+        assert_eq!(status.duration(), Some(Duration::from_secs(120)));
+
+        status.position_ms.store(15_000, Ordering::Relaxed);
+        status.sampled_at.store(0, Ordering::Relaxed);
+        status.playing.store(false, Ordering::Relaxed);
+        assert_eq!(status.position_smooth(), Duration::from_secs(15));
+
+        status.playing.store(true, Ordering::Relaxed);
+        assert_eq!(status.position_smooth(), Duration::from_millis(15_250));
+
+        status.wanted_gen.store(7, Ordering::Relaxed);
+        assert_eq!(status.wanted_gen.load(Ordering::Relaxed), 7);
+    }
 }

@@ -458,6 +458,12 @@ pub struct SavedTrackItem {
     pub track: SpotifyTrack,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedAlbumItem {
+    pub added_at: String,
+    pub album: SpotifyAlbumSimple,
+}
+
 fn format_number(n: u64) -> String {
     if n >= 1_000_000 {
         format!("{:.1}M", n as f64 / 1_000_000.0)
