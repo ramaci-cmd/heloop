@@ -1843,6 +1843,11 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let Some(rec) = self.listen_tracker.flush() {
+            if let Err(e) = self.local_store.record_listen(rec) {
+                log::warn!("local listening flush on exit failed: {e}");
+            }
+        }
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);
         }

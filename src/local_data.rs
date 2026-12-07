@@ -200,14 +200,30 @@ impl LocalMusicStore {
         track_id: &str,
         favorite: bool,
     ) -> Result<(), StoreError> {
-        validate_provider(provider)?;
-        validate_key(track_id, "track id")?;
-        let key = item_key(provider, track_id);
+        self.set_favorites_batch(&[(provider, track_id)], favorite)
+    }
+
+    pub fn set_favorites_batch(
+        &self,
+        items: &[(&str, &str)],
+        favorite: bool,
+    ) -> Result<(), StoreError> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let mut keys = Vec::with_capacity(items.len());
+        for (provider, track_id) in items {
+            validate_provider(provider)?;
+            validate_key(track_id, "track id")?;
+            keys.push(item_key(provider, track_id));
+        }
         self.update(|data| {
-            if favorite {
-                data.favorites.insert(key);
-            } else {
-                data.favorites.remove(&key);
+            for key in keys {
+                if favorite {
+                    data.favorites.insert(key);
+                } else {
+                    data.favorites.remove(&key);
+                }
             }
             Ok(())
         })
@@ -249,6 +265,10 @@ struct ActiveListen {
 }
 
 impl ListenTracker {
+    pub fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
+
     pub fn threshold_seconds(duration_secs: Option<u32>) -> f64 {
         match duration_secs {
             Some(d) if d > 0 && d < 60 => (d as f64 * 0.5).max(SHORT_TRACK_MIN_SECONDS),
@@ -671,5 +691,20 @@ mod tests {
         assert_eq!(loaded.history.len(), MAX_HISTORY);
         assert_eq!(loaded.history.first().unwrap().track_id, "t-1");
         assert_eq!(loaded.history.last().unwrap().track_id, "newest");
+    }
+
+    #[test]
+    fn batch_favorites_updates_atomically_and_rejects_invalid_input() {
+        let dir = TempDir::new();
+        let store = LocalMusicStore::new(dir.path());
+        store
+            .set_favorites_batch(&[("ytmusic", "a"), ("spotify", "b")], true)
+            .unwrap();
+        assert_eq!(store.load().unwrap().favorites.len(), 2);
+        // Invalid item rejects the whole batch without mutating existing data.
+        assert!(store.set_favorites_batch(&[("ytmusic", "c"), ("bad:p", "d")], true).is_err());
+        assert_eq!(store.load().unwrap().favorites.len(), 2);
+        store.set_favorites_batch(&[("ytmusic", "a")], false).unwrap();
+        assert_eq!(store.load().unwrap().favorites.len(), 1);
     }
 }

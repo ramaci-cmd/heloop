@@ -891,6 +891,15 @@ impl Backend {
                 }
                 Req::Explore(preferred_artists) => self.explore(&preferred_artists, me).await?,
                 Req::Search(query) => {
+                    if query.trim().is_empty() {
+                        return Ok(Some(Resp::Search(SearchResults {
+                            query,
+                            tracks: Vec::new(),
+                            albums: Vec::new(),
+                            artists: Vec::new(),
+                            playlists: Vec::new(),
+                        })));
+                    }
                     let spotify_logged_in = self.spotify.read().await.is_logged_in();
                     if spotify_logged_in {
                         let sp_fut = async {
@@ -898,29 +907,40 @@ impl Backend {
                             client.search(&query, &["track", "album", "artist", "playlist"], 20, 0).await
                         };
                         let (ytm_res, sp_res) = tokio::join!(self.search(query.clone(), me), sp_fut);
-                        let mut combined = match ytm_res {
-                            Ok(Resp::Search(s)) => s,
+                        let (mut combined, ytm_err) = match ytm_res {
+                            Ok(Resp::Search(s)) => (s, None),
                             Ok(other) => return Ok(Some(other)),
                             Err(e) => {
                                 log::warn!("YouTube Music search error: {e:#}");
-                                SearchResults {
-                                    query: query.clone(),
-                                    tracks: Vec::new(),
-                                    albums: Vec::new(),
-                                    artists: Vec::new(),
-                                    playlists: Vec::new(),
-                                }
+                                (
+                                    SearchResults {
+                                        query: query.clone(),
+                                        tracks: Vec::new(),
+                                        albums: Vec::new(),
+                                        artists: Vec::new(),
+                                        playlists: Vec::new(),
+                                    },
+                                    Some(e),
+                                )
                             }
                         };
-                        if let Ok(res) = sp_res {
-                            let sp_tracks: Vec<Track> = res.tracks.map(|p| p.items.into_iter().map(|t| t.to_track()).collect()).unwrap_or_default();
-                            let sp_albums: Vec<Card> = res.albums.map(|p| p.items.into_iter().map(|a| a.to_card()).collect()).unwrap_or_default();
-                            let sp_artists: Vec<Card> = res.artists.map(|p| p.items.into_iter().map(|a| a.to_card()).collect()).unwrap_or_default();
-                            let sp_playlists: Vec<Card> = res.playlists.map(|p| p.items.into_iter().map(|pl| pl.to_card()).collect()).unwrap_or_default();
-                            combined.tracks = merge_tracks(combined.tracks, sp_tracks);
-                            combined.albums = merge_cards(combined.albums, sp_albums);
-                            combined.artists = merge_cards(combined.artists, sp_artists);
-                            combined.playlists = merge_cards(combined.playlists, sp_playlists);
+                        match sp_res {
+                            Ok(res) => {
+                                let sp_tracks: Vec<Track> = res.tracks.map(|p| p.items.into_iter().map(|t| t.to_track()).collect()).unwrap_or_default();
+                                let sp_albums: Vec<Card> = res.albums.map(|p| p.items.into_iter().map(|a| a.to_card()).collect()).unwrap_or_default();
+                                let sp_artists: Vec<Card> = res.artists.map(|p| p.items.into_iter().map(|a| a.to_card()).collect()).unwrap_or_default();
+                                let sp_playlists: Vec<Card> = res.playlists.map(|p| p.items.into_iter().map(|pl| pl.to_card()).collect()).unwrap_or_default();
+                                combined.tracks = merge_tracks(combined.tracks, sp_tracks);
+                                combined.albums = merge_cards(combined.albums, sp_albums);
+                                combined.artists = merge_cards(combined.artists, sp_artists);
+                                combined.playlists = merge_cards(combined.playlists, sp_playlists);
+                            }
+                            Err(sp_err) => {
+                                log::warn!("Spotify search error: {sp_err}");
+                                if let Some(ytm_err) = ytm_err {
+                                    return Err(ytm_err.context(format!("Spotify search also failed: {sp_err}")));
+                                }
+                            }
                         }
                         Resp::Search(combined)
                     } else {
@@ -1372,6 +1392,7 @@ impl Backend {
                 }
                 Req::SpotifyCancelAuth => Resp::SpotifyAuthCancelled,
                 Req::SpotifyLogout => {
+                    self.spotify_remote.store(false, Ordering::Relaxed);
                     let mut client = self.spotify.write().await;
                     client.set_tokens(None);
                     let _ = crate::vault::delete("spotify_tokens", &self.data_dir);

@@ -87,6 +87,16 @@ impl App {
             match ev {
                 MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
+                MediaControlEvent::Play if self.backend.is_spotify_remote() => {
+                    if !self.playing() {
+                        self.toggle();
+                    }
+                }
+                MediaControlEvent::Pause | MediaControlEvent::Stop if self.backend.is_spotify_remote() => {
+                    if self.playing() {
+                        self.toggle();
+                    }
+                }
                 MediaControlEvent::Play => self.audio.send(AudioCmd::Resume),
                 MediaControlEvent::Pause | MediaControlEvent::Stop => self.audio.send(AudioCmd::Pause),
                 MediaControlEvent::Toggle => self.toggle(),
@@ -532,7 +542,6 @@ impl App {
                 if interactive {
                     self.toast("Signed in to Spotify");
                 }
-                self.backend.request(crate::backend::Req::Library);
             }
             Resp::SpotifyLoggedOut => {
                 self.spotify_signing_in = false;
@@ -585,6 +594,28 @@ impl App {
         }
         log::debug!("like={like} answered: {} taken, {} refused {:?}", video_ids.len(), failed.len(), failed.iter().take(5).collect::<Vec<_>>());
         self.lists.edits.confirm_likes(&video_ids, &failed);
+        if !video_ids.is_empty() {
+            let batch: Vec<(&'static str, String)> = video_ids
+                .iter()
+                .map(|id| (super::track_provider(false, id), id.clone()))
+                .collect();
+            for (provider, id) in &batch {
+                let fav_key = format!("{provider}:{id}");
+                if like {
+                    self.local_data.favorites.insert(fav_key);
+                } else {
+                    self.local_data.favorites.remove(&fav_key);
+                }
+            }
+            self.explore = None;
+            let store = self.local_store.clone();
+            self.backend.spawn(async move {
+                let refs: Vec<(&str, &str)> = batch.iter().map(|(p, id)| (*p, id.as_str())).collect();
+                if let Err(e) = store.set_favorites_batch(&refs, like) {
+                    log::warn!("local favorite batch save failed: {e}");
+                }
+            });
+        }
         // The refused ones come back as they were with a reload.
         if !failed.is_empty() {
             self.request_liked(true);
@@ -695,6 +726,7 @@ impl App {
             self.refresh();
         }
         self.home = None;
+        self.explore = None;
         self.home_loading = true;
         self.backend.request(Req::Home(None));
         if v {

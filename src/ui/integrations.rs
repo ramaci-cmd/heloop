@@ -209,14 +209,20 @@ impl App {
 
     pub(super) fn sync_local_listen(&mut self, now: f64) {
         let playing = self.playing() && !self.buffering;
+        let spotify_remote = self.backend.is_spotify_remote();
         let (generation, provider, track_id, duration) = match self.playing_track() {
             Some(t) => (
                 self.generation,
-                super::track_provider(self.backend.is_spotify_remote(), &t.id),
+                super::track_provider(spotify_remote, &t.id),
                 t.id.clone(),
                 t.duration,
             ),
-            None => (0, "", String::new(), None),
+            None => {
+                if !self.listen_tracker.is_active() {
+                    return;
+                }
+                (0, "", String::new(), None)
+            }
         };
         let now_unix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
