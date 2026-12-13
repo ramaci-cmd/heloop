@@ -1,86 +1,87 @@
 <div align="center">
-  <img src="assets/icon/heloop-wordmark.png" alt="heloop" width="420">
-  <p><strong>Not Apple. Not Spotify. Just Music.</strong><br>Independent by design. Music without the noise.</p>
-  <p>A native Rust music player built with <code>egui</code>, <code>rodio</code>, and <code>symphonia</code>.</p>
+  <img src="assets/icon/heloop-wordmark.png" alt="heloop" width="380">
+  <p><strong>Fluid transitions. Native speed. Your music, uninterrupted.</strong></p>
+  <p>A native Rust music player powered by <code>egui</code>, <code>rodio</code>, <code>symphonia</code>, and <code>stratum-dsp</code>.</p>
 
   <p>
     <a href="https://github.com/ramaci-cmd/heloop/releases/latest"><img src="https://img.shields.io/github/v/release/ramaci-cmd/heloop?style=flat-square&color=a855f7&labelColor=0d1117" alt="Latest release"></a>
     <a href="https://github.com/ramaci-cmd/heloop/releases"><img src="https://img.shields.io/github/downloads/ramaci-cmd/heloop/total?style=flat-square&color=a855f7&labelColor=0d1117" alt="Downloads"></a>
-    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Android-333?style=flat-square&labelColor=0d1117" alt="Platforms: Windows, macOS, Android">
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-333?style=flat-square&labelColor=0d1117" alt="Platforms: Windows, macOS, Linux, Android">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/ramaci-cmd/heloop?style=flat-square&color=333&labelColor=0d1117" alt="GPL-3.0 license"></a>
   </p>
 
   <p>
-    <a href="https://discord.gg/cWQSGjpXM">Community</a> ·
-    <a href="https://github.com/ramaci-cmd/heloop/releases/latest">Get heloop</a> ·
-    <a href="#what-it-can-do">Features</a> ·
-    <a href="#get-heloop">Install</a> ·
-    <a href="#work-on-the-source">Source code</a>
+    <a href="https://discord.gg/cWQSGjpXM">Discord</a> ·
+    <a href="https://github.com/ramaci-cmd/heloop/releases/latest">Releases</a> ·
+    <a href="#highlights">Highlights</a> ·
+    <a href="#building-from-source">Build</a>
   </p>
 </div>
 
-> heloop is an independent, unofficial app. It is not affiliated with or endorsed by YouTube, Google, Spotify, or Apple.
+> **Disclaimer:** `heloop` is an independent open-source project and is not affiliated with or endorsed by YouTube, Google, Spotify, Apple, or Discord.
 
-## A look around
+---
 
-<img src="docs/readme/hero.jpg" alt="heloop desktop player showing playback controls and album artwork" width="100%">
+## Highlights
+
+* **Smart Audio Transitions & Automix**
+  `heloop` analyzes upcoming tracks with `stratum-dsp` for BPM, beat grids, and outro fade-outs to choose between gapless playback, clean handoffs, and beat-aligned crossfades—with configurable transition intensity and duration.
+* **Multi-Source Playback & Hi-Res Add-ons**
+  Stream from YouTube Music, connect compatible Hi-Res / Lossless / Dolby Atmos add-on gateways (`hires-addon`), or save tracks offline. Supports ReplayGain/loudness normalization and bit-perfect WASAPI Exclusive output on Windows.
+* **Spotify Library & Playlist Transfer**
+  Sign in via official Spotify OAuth 2.0 PKCE to browse your Spotify library and playlists, or transfer playlists and Liked Songs to YouTube Music.
+* **Neobrutalist UI with Adaptive Performance**
+  Built in native Rust (`egui` + `wgpu`/`glow`) with a music-reactive shader backdrop, theme presets, mini-player, and an Adaptive Performance Profile (`Auto`, `Power Saver`, `Balanced`, `Performance`) that scales visual FPS without touching audio quality.
+* **Time-Synced Lyrics**
+  Live synced lyrics with per-track timing offset, romanization, translation, and customizable typography.
+* **Desktop & Social Integrations**
+  Official local Discord Rich Presence IPC (desktop), Last.fm scrobbling, system media controls, system tray, and optional self-hosted Listen Together rooms (`HELOOP_JAM_SERVER`).
+
+---
+
+## Screenshots
+
+<img src="docs/readme/hero.jpg" alt="heloop player overview" width="100%">
 
 <details>
-<summary>More screenshots</summary>
+<summary>Gallery</summary>
 
 | Home | Search |
 | --- | --- |
-| <img src="docs/readme/home.jpg" alt="heloop home view" width="100%"> | <img src="docs/readme/search.jpg" alt="heloop search view" width="100%"> |
+| <img src="docs/readme/home.jpg" alt="Home" width="100%"> | <img src="docs/readme/search.jpg" alt="Search" width="100%"> |
 
 | Themes & Settings | Artist |
 | --- | --- |
-| <img src="docs/readme/settings-themes.jpg" alt="heloop settings and themes" width="100%"> | <img src="docs/readme/artist.jpg" alt="heloop artist page" width="100%"> |
+| <img src="docs/readme/settings-themes.jpg" alt="Settings and themes" width="100%"> | <img src="docs/readme/artist.jpg" alt="Artist page" width="100%"> |
 
 | Spotify Transfer | |
 | --- | --- |
-| <img src="docs/readme/spotify-transfer.jpg" alt="heloop Spotify transfer tool" width="100%"> | |
+| <img src="docs/readme/spotify-transfer.jpg" alt="Spotify transfer" width="100%"> | |
 
 </details>
 
-## What it can do
+---
 
-### Listen and manage playback
+## Installation
 
-- Explore YouTube Music content, including tracks, albums, artists, playlists, mixes, radio and charts.
-- Use shuffle, repeat, autoplay, queue controls, prefetching, volume normalization and output selection.
-- Save supported tracks for offline listening.
-- Crossfade between songs or let Automix choose a transition for the pair.
-- Connect configured add-on sources for a higher-quality match, including lossless, hi-res or Dolby Atmos when available; YouTube audio remains the fallback.
+Download the latest build for your platform from [GitHub Releases](https://github.com/ramaci-cmd/heloop/releases/latest):
 
-### Make the player yours
+* **Windows:** Run the Inno Setup installer or portable `heloop.exe`.
+* **macOS:** Open the Apple Silicon `.dmg` and drag `heloop` into **Applications**.
+* **Linux:** Extract the release tarball or install using `linux/install.sh`.
+* **Android:** Install the release `.apk`.
 
-- Follow time-synced lyrics, adjust their timing, and choose translation or romanization options.
-- Keep playback controls in the player, tray and system media controls.
-- Connect Discord Rich Presence (via official local desktop IPC) and Last.fm scrobbling.
-- Sign in to access supported YouTube Music recommendations, playlists, likes, history and uploads.
-- Browse your Spotify library and transfer playlists or liked tracks using official Spotify OAuth.
+---
 
-Sign-in and selected integrations may open a system web view. Features that depend on external services or add-on sources work only while those services provide a compatible response.
+## Building from Source
 
-## Get heloop
+### Prerequisites (Windows)
 
-Download the current [heloop release](https://github.com/ramaci-cmd/heloop/releases/latest).
+* [Rust](https://rustup.rs/) 1.85+ (edition 2024).
+* C/C++ toolchain (`gcc`/`g++`/`windres` via MinGW/w64devkit, or MSVC Build Tools) for resource embedding and native crates.
+* Microsoft Edge WebView2 Runtime (built into Windows 10/11).
 
-- **Windows:** Download and run `heloop.exe` (or install via the Inno Setup installer).
-- **macOS:** Open the Apple Silicon DMG and move heloop to Applications.
-- **Android:** Download and install the APK from releases.
-
-## Work on the source
-
-### Prerequisites for Windows
-
-- Rust 1.80+ from [rustup.rs](https://rustup.rs/) (default target `stable-x86_64-pc-windows-gnu` or `stable-x86_64-pc-windows-msvc`).
-- C/C++ compiler and binutils (`gcc`, `g++`, `windres` from MinGW/w64devkit or MSVC Build Tools) for resource embedding and native dependencies.
-- Microsoft Edge WebView2 runtime (pre-installed on Windows 10 and 11).
-
-### Build Instructions
-
-Clone and build the release binary:
+### Compile & Run
 
 ```sh
 git clone https://github.com/ramaci-cmd/heloop.git
@@ -88,40 +89,30 @@ cd heloop
 cargo build --release
 ```
 
-The executable is generated at `target/release/heloop.exe`. Ensure `WebView2Loader.dll` (generated during build in `target/release/build/webview2-com-sys/...`) is placed beside `heloop.exe`.
+The binary will be at `target/release/heloop.exe` (keep `WebView2Loader.dll` beside it if distributing portable builds).
 
-### Packaging for Windows
-
-The Windows installer script is located at `installer/heloop.iss`. To create the standalone setup wizard, compile it using [Inno Setup 6](https://jrsoftware.org/isinfo.php):
+To build the Windows installer with [Inno Setup 6](https://jrsoftware.org/isinfo.php):
 
 ```sh
 iscc /DAppVersion=<version> /DBinDir=..\target\release installer\heloop.iss
 ```
 
-### Diagnostic logs
+---
 
-When reporting a problem, include the relevant log after removing tokens or other private data:
+## Diagnostics & Logs
 
-- **Windows:** `%APPDATA%\Heloop\data\heloop.log`
-- **macOS:** `~/Library/Application Support/Heloop/data/heloop.log`
+When opening an issue, attach the relevant log (with any personal tokens redacted):
 
-The previous run is retained as `heloop.prev.log`. Sign-in helper processes write separate `heloop-login.log`, `heloop-spotify.log` and `heloop-turnstile.log` files nearby.
+* **Windows:** `%APPDATA%\Heloop\data\heloop.log`
+* **macOS:** `~/Library/Application Support/Heloop/data/heloop.log`
+* **Linux:** `~/.local/share/Heloop/data/heloop.log`
 
-## Project notes
+Previous session logs are kept as `heloop.prev.log`, alongside helper logs (`heloop-login.log`, `heloop-spotify.log`, `heloop-turnstile.log`).
 
-- heloop does not bypass subscriptions, DRM or regional restrictions.
-- Hi-res and spatial-audio options depend on a configured source having a playable version of the selected track.
-- YouTube Music, lyric providers, Discord, Last.fm, Spotify and other external services may change independently of this app.
-- heloop is distributed under [GPL-3.0](LICENSE); the project lineage and selected runtime components are credited below.
+---
 
-## Contributing
+## License & Credits
 
-Bug reports and pull requests are welcome. For a useful report, include your OS, steps to reproduce, what you expected and the relevant redacted logs.
+`heloop` is licensed under the **GNU General Public License v3.0** ([LICENSE](LICENSE)).
 
-## Acknowledgements
-
-- [Jacky Chan's BitChord PC Continued](https://github.com/jackychan4891/BitChord-PC-Continued) — the original PC application in this desktop project lineage.
-- [LoserDenji's Bitchord Desktop Revived](https://github.com/LoserDenji/Bitchord-Desktop-Revived) — continued desktop development. The heloop macOS DMG was adapted from their DMG package; its branding and contents were changed for heloop.
-- [egui](https://github.com/emilk/egui), [rodio](https://github.com/RustAudio/rodio) and Symphonia — interface and audio components used by this project.
-
-heloop is maintained by **ramaci-cmd** as an independent project. It is not an official BitChord build.
+Built with open-source Rust crates including [egui](https://github.com/emilk/egui), [rodio](https://github.com/RustAudio/rodio), [symphonia](https://github.com/pdeljanov/Symphonia), [wgpu](https://github.com/gfx-rs/wgpu), and [stratum-dsp](https://crates.io/crates/stratum-dsp). Maintained by **ramaci-cmd**.
