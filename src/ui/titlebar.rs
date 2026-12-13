@@ -143,17 +143,19 @@ enum Kind {
 fn paint_button(ui: &Ui, r: Rect, kind: Kind, resp: &egui::Response) {
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
     let down = resp.is_pointer_button_down_on();
+    let d_t = theme::anim_bool(ui.ctx(), resp.id.with("d"), down, super::motion::DUR_MICRO);
+    let (p_off, _) = super::motion::press_offset(ui.ctx(), resp.id, down, egui::Vec2::ZERO, vec2(0.0, 0.8));
     let p = ui.painter();
     let fg = if kind == Kind::Close {
         // Windows' own close red, and a darker one while held.
-        let red = if down { Color32::from_rgb(0x94, 0x1F, 0x15) } else { Color32::from_rgb(0xC4, 0x2B, 0x1C) };
+        let red = theme::lerp_color(Color32::from_rgb(0xC4, 0x2B, 0x1C), Color32::from_rgb(0x94, 0x1F, 0x15), d_t);
         if h > 0.0 {
             p.rect_filled(r, 0.0, red.gamma_multiply(h));
         }
         theme::lerp_color(theme::text_dim(), Color32::WHITE, h)
     } else {
         if h > 0.0 {
-            p.rect_filled(r, 0.0, theme::glass(if down { 0.16 } else { 0.10 } * h));
+            p.rect_filled(r, 0.0, theme::glass((0.10 + 0.06 * d_t) * h));
         }
         let rest = theme::with_alpha(theme::text(), 0.82);
         theme::lerp_color(rest, theme::text(), h)
@@ -161,7 +163,7 @@ fn paint_button(ui: &Ui, r: Rect, kind: Kind, resp: &egui::Response) {
     // Thin glyphs, ten points across, on whole pixels so they stay sharp.
     let px = 1.0 / ui.ctx().pixels_per_point();
     let snap = |p: Pos2| pos2((p.x / px).round() * px + px / 2.0, (p.y / px).round() * px + px / 2.0);
-    let c = snap(r.center());
+    let c = snap(r.center() + p_off);
     let s = Stroke::new(1.2, fg);
     match kind {
         Kind::Minimize => {

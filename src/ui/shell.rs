@@ -204,6 +204,9 @@ pub fn is_mobile(ctx: &egui::Context) -> bool {
 
 /// How collapsed the sidebar is, 0 (full) to 1 (icon rail), eased over the toggle.
 pub fn sidebar_collapse(app: &App, ctx: &egui::Context) -> f32 {
+    if theme::reduced_motion() {
+        return if app.sidebar_collapsed { 1.0 } else { 0.0 };
+    }
     let t = ctx.animate_bool_with_time(egui::Id::unique("sidebar-collapse"), app.sidebar_collapsed, 0.28 * theme::SPEED);
     // Ease in-out: starts and lands gently in both directions.
     t * t * (3.0 - 2.0 * t)
@@ -217,14 +220,13 @@ pub fn history_button(ui: &mut Ui, glyph: char, name: &str) -> bool {
     let resp = named(resp, name)
         .on_hover_text(name)
         .on_hover_cursor(if enabled { egui::CursorIcon::PointingHand } else { egui::CursorIcon::NotAllowed });
-    let h = if enabled { theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15) } else { 0.0 };
+    let h = if enabled { theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), super::motion::DUR_MICRO) } else { 0.0 };
     let p = enabled && resp.is_pointer_button_down_on();
-    let p_off = if p { vec2(0.8, 0.8) } else { Vec2::ZERO };
-    let s_off = if p { vec2(0.5, 0.5) } else { vec2(1.2, 1.2) };
+    let (p_off, s_off) = super::motion::press_offset(ui.ctx(), resp.id, p, vec2(1.2, 1.2), vec2(0.8, 0.8));
     let dark = theme::is_dark();
     let bg = if dark { theme::nuvia::SURFACE_DARK } else { theme::nuvia::SURFACE };
     let hover_bg = if dark { Color32::from_rgb(52, 48, 68) } else { Color32::from_rgb(235, 230, 255) };
-    let fill = if h > 0.05 { theme::lerp_color(bg, hover_bg, h) } else { bg };
+    let fill = theme::lerp_color(bg, hover_bg, h);
     let fade = if enabled { 1.0 } else { 0.4 };
     theme::nuvia::paint_circle(
         ui.painter(),
@@ -236,9 +238,15 @@ pub fn history_button(ui: &mut Ui, glyph: char, name: &str) -> bool {
         s_off,
         theme::with_alpha(theme::nuvia::INK, fade),
     );
-    if resp.has_focus() {
-        theme::focus_ring(ui.painter(), Rect::from_center_size(rect.center() + p_off, Vec2::splat(23.0)), 11.5);
-    }
+    super::motion::focus_ring_fade(
+        ui.ctx(),
+        resp.id,
+        ui.painter(),
+        Rect::from_center_size(rect.center() + p_off, Vec2::splat(23.0)),
+        11.5,
+        resp.has_focus(),
+        false,
+    );
     icon_at(ui, rect.center() + p_off, glyph, 14.0, theme::with_alpha(theme::text(), fade));
     resp.clicked()
 }
@@ -258,10 +266,14 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(8.0);
-        let (r, resp) = ui.allocate_exact_size(vec2(132.0 * (1.0 - t) + 32.0 * t, 40.0), Sense::click());
-        sidebar_wordmark(ui, r, a);
+        let logo_size = 48.0 * (1.0 - t) + 34.0 * t;
+        let (r, resp) = ui.allocate_exact_size(vec2(logo_size + 4.0, 52.0), Sense::click());
+        let lh = if collapsed { 0.0 } else { theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), super::motion::DUR_MICRO) };
+        let (lp_off, _) = super::motion::press_offset(ui.ctx(), resp.id, !collapsed && resp.is_pointer_button_down_on(), Vec2::ZERO, vec2(0.8, 0.8));
+        sidebar_wordmark(ui, r.translate(lp_off), logo_size * (1.0 + 0.04 * lh));
         let resp = named(resp, "Home");
         let resp = if collapsed { resp } else { resp.on_hover_cursor(egui::CursorIcon::PointingHand) };
+        super::motion::focus_ring_fade(ui.ctx(), resp.id, ui.painter(), r, 10.0, !collapsed && resp.has_focus(), false);
         if resp.clicked() && !collapsed {
             app.actions.push(Action::Go(Page::Home));
         }
@@ -288,7 +300,8 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
         let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
         let pressed = resp.is_pointer_button_down_on();
-        let p_off = if pressed { vec2(1.0, 1.0) } else { Vec2::ZERO };
+        let base_shadow = vec2(1.2 + 0.6 * s, 1.2 + 0.6 * s);
+        let (p_off, s_off) = super::motion::press_offset(ui.ctx(), resp.id, pressed, base_shadow, vec2(1.0, 1.0));
 
         // Highlight the row softly on hover or select
         let row_fg = nav_bg(ui, look, rect, h, s);
@@ -299,26 +312,17 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let dark = theme::is_dark();
         let bg = if dark { theme::nuvia::SURFACE_DARK } else { theme::nuvia::SURFACE };
         let hover_bg = if dark { Color32::from_rgb(52, 48, 68) } else { Color32::from_rgb(235, 230, 255) };
-        let badge_fill = if s > 0.05 {
-            theme::lerp_color(bg, theme::nuvia::DREAM_LILAC, s)
-        } else if h > 0.05 {
-            theme::lerp_color(bg, hover_bg, h)
-        } else {
-            bg
-        };
-        let s_off = if pressed { vec2(0.5, 0.5) } else if s > 0.05 { vec2(1.8, 1.8) } else { vec2(1.2, 1.2) };
+        let badge_fill = theme::lerp_color(theme::lerp_color(bg, hover_bg, h), theme::nuvia::DREAM_LILAC, s);
         theme::nuvia::paint_card(ui.painter(), badge_rect, 8.0, badge_fill, theme::nuvia::INK, 1.5, s_off, theme::nuvia::INK);
 
         let icon_fg = theme::lerp_color(theme::text(), theme::nuvia::INK, s);
         glyphs::draw(ui, icon_center + p_off, size * 0.9, glyph, icon_fg);
         if a > 0.0 {
-            let fg = if s > 0.05 { theme::nuvia::INK } else { row_fg };
+            let fg = theme::lerp_color(row_fg, theme::nuvia::INK, s);
             let font = if selected { theme::bold(14.5) } else { theme::semibold(14.5) };
             ui.painter().text(pos2(rect.left() + 48.0, rect.center().y), Align2::LEFT_CENTER, label, font, theme::with_alpha(fg, a));
         }
-        if resp.has_focus() {
-            theme::focus_ring(ui.painter(), rect, look.radius);
-        }
+        super::motion::focus_ring_fade(ui.ctx(), resp.id, ui.painter(), rect, look.radius, resp.has_focus(), false);
         if resp.clicked() {
             *go_to = Some(page);
         }
@@ -422,6 +426,9 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             let dragging: Option<String> = ui.data(|d| d.get_temp(drag_key));
             let down = ui.input(|i| i.pointer.any_down());
             let pointer = ui.input(|i| i.pointer.interact_pos());
+            let seq = app.ui_frame_seq;
+            let mut row_y_map = std::mem::take(&mut app.sidebar_row_y);
+            let visible_len = visible.len();
             for c in &visible {
                 let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click_and_drag());
                 let id = match &c.target {
@@ -431,6 +438,8 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 if !ui.is_rect_visible(rect) {
                     continue;
                 }
+                let dy = super::motion::row_y_offset(ui.ctx(), &mut row_y_map, &id, str::to_owned, rect.top(), seq, visible_len);
+                let draw_rect = rect.translate(vec2(0.0, dy));
                 let is_dragged = dragging.as_deref() == Some(id.as_str());
                 let mut resp = named(resp, &c.title).on_hover_cursor(if is_dragged { egui::CursorIcon::Grabbing } else { egui::CursorIcon::PointingHand });
                 if collapsed {
@@ -448,26 +457,28 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 }
                 let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
                 let selected = matches!(&c.target, Target::Playlist(id) if app.page == Page::Playlist(id.clone()));
-                let lift = if is_dragged { 0.10 } else { 0.0 };
-                ui.painter().rect_filled(rect, 8.0, theme::glass(0.05 * h + if selected { 0.08 } else { 0.0 } + lift));
-                let img = Rect::from_center_size(pos2(rect.left() + ICON_X, rect.center().y), Vec2::splat(36.0));
+                let sel_t = theme::anim_bool(ui.ctx(), resp.id.with("sel"), selected, super::motion::DUR_MICRO);
+                let drag_t = theme::anim_bool(ui.ctx(), resp.id.with("drag"), is_dragged, super::motion::DUR_MICRO);
+                ui.painter().rect_filled(draw_rect, 8.0, theme::glass(0.05 * h + 0.08 * sel_t + 0.10 * drag_t));
+                let img = Rect::from_center_size(pos2(draw_rect.left() + ICON_X, draw_rect.center().y), Vec2::splat(36.0));
                 paint_cover(ui, img, &c.thumbs, theme::thumb_radius(), 1.0);
                 if a > 0.0 {
                     let w = full_w - 58.0;
-                    text_at(ui, pos2(img.right() + 10.0, rect.top() + 7.0), &c.title, theme::semibold(13.5), theme::with_alpha(theme::text(), a), w);
-                    text_at(ui, pos2(img.right() + 10.0, rect.top() + 26.0), &c.subtitle, theme::regular(12.0), theme::with_alpha(theme::text_dim(), a), w);
+                    text_at(ui, pos2(img.right() + 10.0, draw_rect.top() + 7.0), &c.title, theme::semibold(13.5), theme::with_alpha(theme::text(), a), w);
+                    text_at(ui, pos2(img.right() + 10.0, draw_rect.top() + 26.0), &c.subtitle, theme::regular(12.0), theme::with_alpha(theme::text_dim(), a), w);
                 }
                 egui::Popup::context_menu(&resp).show(|ui| {
+                    ui.multiply_opacity(super::motion::popup_in(ui, resp.id.with("ctx")));
                     ui.set_min_width(190.0);
-                    if ui.button("Hide from sidebar").clicked() {
+                    if widgets::menu_action(ui, Some(icon::X), "Hide from sidebar") {
                         hide = Some(id.clone());
-                        ui.close();
                     }
                 });
                 if resp.clicked() && !is_dragged {
                     app.actions.push(Action::Open(c.target.clone()));
                 }
             }
+            app.sidebar_row_y = row_y_map;
             if ui.input(|i| i.pointer.any_released()) {
                 ui.data_mut(|d| d.remove_temp::<String>(drag_key));
             }
@@ -532,24 +543,28 @@ fn account_button(app: &mut App, ui: &mut Ui, id_key: &str, r: Rect, radius: f32
     let resp = ui.interact(r, ui.scope_id().with(id_key), Sense::click());
     let tip = app.account_name.as_deref().unwrap_or("Account & Sign in");
     let resp = named(resp, "Account").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
+    let ah = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), super::motion::DUR_MICRO);
+    let (ap_off, as_off) = super::motion::press_offset(ui.ctx(), resp.id, resp.is_pointer_button_down_on(), vec2(1.4 * ah, 1.4 * ah), vec2(0.8, 0.8));
+    let draw_r = r.translate(ap_off);
     let initial = app.account_name.as_deref().and_then(|n| n.chars().next()).unwrap_or('?');
     if app.logged_in {
         let bg = theme::lerp_color(app.accent_color(), Color32::BLACK, 0.35);
-        ui.painter().circle_filled(r.center(), radius, bg);
-        if let Some(avatar) = &app.account_avatar {
-            widgets::paint_remote(ui, avatar, r, radius, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        } else {
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, initial, theme::bold(radius * 0.9), theme::contrast_ink(bg));
+        if as_off != Vec2::ZERO {
+            ui.painter().circle_filled(draw_r.center() + as_off, radius, theme::nuvia::INK);
         }
-        ui.painter().circle_stroke(r.center(), radius, egui::Stroke::new(1.4, theme::nuvia::INK));
+        ui.painter().circle_filled(draw_r.center(), radius, bg);
+        if let Some(avatar) = &app.account_avatar {
+            widgets::paint_remote(ui, avatar, draw_r, radius, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        } else {
+            ui.painter().text(draw_r.center(), Align2::CENTER_CENTER, initial, theme::bold(radius * 0.9), theme::contrast_ink(bg));
+        }
+        ui.painter().circle_stroke(draw_r.center(), radius, egui::Stroke::new(1.4 + 0.4 * ah, theme::nuvia::INK));
     } else {
-        ui.painter().circle_filled(r.center(), radius, theme::surface_fill());
-        ui.painter().circle_stroke(r.center(), radius, egui::Stroke::new(1.4, theme::nuvia::INK));
-        icon_at(ui, r.center(), icon::USER, radius, theme::text());
+        let fill = theme::lerp_color(theme::surface_fill(), theme::nuvia::DREAM_LILAC, ah * 0.35);
+        theme::nuvia::paint_circle(ui.painter(), draw_r.center(), radius, fill, theme::nuvia::INK, 1.4, as_off, theme::nuvia::INK);
+        icon_at(ui, draw_r.center(), icon::USER, radius, theme::text());
     }
-    if resp.has_focus() {
-        theme::focus_ring(ui.painter(), r, radius);
-    }
+    super::motion::focus_ring_fade(ui.ctx(), resp.id, ui.painter(), draw_r, radius, resp.has_focus(), false);
     let mut start_spotify = false;
     let mut logout_spotify = false;
     let mut go_settings = false;
@@ -644,17 +659,15 @@ fn spotify_top_pill(app: &mut App, ui: &mut Ui, id_key: &str, right_x: f32, top_
     let h = if enabled { theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12) } else { 0.0 };
     let pressed = enabled && resp.is_pointer_button_down_on();
     let base_col = theme::nuvia::LIME_BLOOM;
-    let fill = if h > 0.01 { theme::lerp_color(base_col, theme::nuvia::DREAM_LILAC, 0.25 * h) } else { base_col };
+    let fill = theme::lerp_color(base_col, theme::nuvia::DREAM_LILAC, 0.25 * h);
     let fade = if enabled { 1.0 } else { 0.72 };
-    let off = if pressed { vec2(0.8, 0.8) } else { vec2(1.8, 1.8) };
-    let draw_rect = if pressed { p_rect.translate(vec2(1.0, 1.0)) } else { p_rect };
+    let (p_off, off) = super::motion::press_offset(ui.ctx(), resp.id, pressed, vec2(1.8 + 0.4 * h, 1.8 + 0.4 * h), vec2(1.0, 1.0));
+    let draw_rect = p_rect.translate(p_off);
     theme::nuvia::paint_pill(ui.painter(), draw_rect, theme::with_alpha(fill, fade), theme::with_alpha(theme::nuvia::INK, fade), 1.5, off, theme::with_alpha(theme::nuvia::INK, fade));
     let logo_r = Rect::from_center_size(pos2(draw_rect.left() + pad_x + logo_w * 0.5, draw_rect.center().y), Vec2::splat(logo_w));
     super::transfer::spotify_logo(ui, logo_r);
     ui.painter().galley(pos2(logo_r.right() + 6.0, draw_rect.center().y - text.size().y * 0.5), text, theme::with_alpha(theme::contrast_ink(fill), fade));
-    if resp.has_focus() {
-        theme::focus_ring(ui.painter(), draw_rect, draw_rect.height() * 0.5);
-    }
+    super::motion::focus_ring_fade(ui.ctx(), resp.id, ui.painter(), draw_rect, draw_rect.height() * 0.5, resp.has_focus(), false);
     if resp.clicked() && enabled {
         app.start_sign_in(ui.ctx());
     }
@@ -673,13 +686,12 @@ fn perf_pill(app: &mut App, ui: &mut Ui, id_key: &str, p_rect: Rect, font_size: 
         super::PerfMode::Medium => (theme::nuvia::SKY_DRIFT, "Bal"),
         super::PerfMode::High => (theme::nuvia::GOLDEN_BLUSH, "Max"),
     };
-    let fill = if ph > 0.01 { theme::lerp_color(base_col, Color32::WHITE, 0.18 * ph) } else { base_col };
-    let off = if presp.is_pointer_button_down_on() { vec2(0.8, 0.8) } else { vec2(1.8, 1.8) };
-    theme::nuvia::paint_pill(ui.painter(), p_rect, fill, theme::nuvia::INK, 1.5, off, theme::nuvia::INK);
-    ui.painter().text(p_rect.center(), Align2::CENTER_CENTER, perf_badge, theme::bold(font_size), theme::contrast_ink(fill));
-    if presp.has_focus() {
-        theme::focus_ring(ui.painter(), p_rect, p_rect.height() * 0.5);
-    }
+    let fill = theme::lerp_color(base_col, Color32::WHITE, 0.18 * ph);
+    let (p_off, off) = super::motion::press_offset(ui.ctx(), presp.id, presp.is_pointer_button_down_on(), vec2(1.8 + 0.4 * ph, 1.8 + 0.4 * ph), vec2(0.8, 0.8));
+    let draw_p = p_rect.translate(p_off);
+    theme::nuvia::paint_pill(ui.painter(), draw_p, fill, theme::nuvia::INK, 1.5, off, theme::nuvia::INK);
+    ui.painter().text(draw_p.center(), Align2::CENTER_CENTER, perf_badge, theme::bold(font_size), theme::contrast_ink(fill));
+    super::motion::focus_ring_fade(ui.ctx(), presp.id, ui.painter(), draw_p, draw_p.height() * 0.5, presp.has_focus(), false);
     if presp.clicked() {
         app.perf_mode = match app.perf_mode {
             super::PerfMode::Adaptive => super::PerfMode::Low,
@@ -727,15 +739,15 @@ fn mobile_top_bar(app: &mut App, ui: &mut Ui) {
         let resp = ui.interact(center_rect, ui.scope_id().with("m-search-pill"), Sense::click());
         let resp = named(resp, "Search").on_hover_cursor(egui::CursorIcon::PointingHand);
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+        let (p_off, s_off) = super::motion::press_offset(ui.ctx(), resp.id, resp.is_pointer_button_down_on(), vec2(1.8, 1.8), vec2(0.8, 0.8));
+        let draw_c = center_rect.translate(p_off);
         let base_bg = theme::surface_fill();
-        let bg = if h > 0.01 { theme::lerp_color(base_bg, theme::nuvia::DREAM_LILAC, 0.15 * h) } else { base_bg };
-        theme::nuvia::paint_pill(ui.painter(), center_rect, bg, theme::nuvia::INK, 1.6, vec2(1.8, 1.8), theme::nuvia::INK);
-        icon_at(ui, pos2(center_rect.left() + 14.0, center_rect.center().y), icon::SEARCH, 14.0, theme::text());
+        let bg = theme::lerp_color(base_bg, theme::nuvia::DREAM_LILAC, 0.15 * h);
+        theme::nuvia::paint_pill(ui.painter(), draw_c, bg, theme::nuvia::INK, 1.6, s_off, theme::nuvia::INK);
+        icon_at(ui, pos2(draw_c.left() + 14.0, draw_c.center().y), icon::SEARCH, 14.0, theme::text());
         let placeholder_col = if theme::is_dark() { theme::text_dim() } else { theme::nuvia::INK_DIM };
-        ui.painter().text(pos2(center_rect.left() + 28.0, center_rect.center().y), Align2::LEFT_CENTER, "Search music...", theme::semibold(12.5), placeholder_col);
-        if resp.has_focus() {
-            theme::focus_ring(ui.painter(), center_rect, center_rect.height() * 0.5);
-        }
+        ui.painter().text(pos2(draw_c.left() + 28.0, draw_c.center().y), Align2::LEFT_CENTER, "Search music...", theme::semibold(12.5), placeholder_col);
+        super::motion::focus_ring_fade(ui.ctx(), resp.id, ui.painter(), draw_c, draw_c.height() * 0.5, resp.has_focus(), false);
         if resp.clicked() {
             app.actions.push(Action::Go(Page::Search(String::new())));
         }
@@ -780,8 +792,8 @@ pub fn search_field(app: &mut App, ui: &mut Ui, width: f32) {
     let field = field.on_hover_cursor(egui::CursorIcon::Text);
     let focus = theme::anim_bool(ui.ctx(), "search-focus", app.search_focused, 0.2);
     let bg = if theme::is_dark() { theme::nuvia::SURFACE_DARK } else { theme::nuvia::SURFACE };
-    let border_w = if focus > 0.05 { 2.0 } else { 1.6 };
-    let shadow_off = if focus > 0.05 { vec2(3.5, 3.5) } else { vec2(2.2, 2.2) };
+    let border_w = 1.6 + 0.4 * focus;
+    let shadow_off = vec2(2.2 + 1.3 * focus, 2.2 + 1.3 * focus);
     theme::nuvia::paint_pill(ui.painter(), rect, bg, theme::nuvia::INK, border_w, shadow_off, theme::nuvia::INK);
     icon_at(ui, pos2(rect.left() + 22.0, rect.center().y), icon::SEARCH, 17.0, theme::text());
     let clearable = !app.search_text.is_empty();
@@ -1039,12 +1051,19 @@ fn mobile_player_bar(app: &mut App, ui: &mut Ui, _now: f64) {
     let play_resp = ui.interact(btn_play_r, ui.scope_id().with("m-bar-play"), Sense::click());
     let play_label = if playing { "Pause" } else { "Play" };
     let play_resp = named(play_resp, play_label).on_hover_text(play_label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let glyph = if playing { glyphs::PAUSE } else { glyphs::PLAY };
-    theme::nuvia::paint_circle(ui.painter(), btn_play_r.center(), 17.0, theme::nuvia::LIME_BLOOM, theme::nuvia::INK, 1.6, vec2(2.0, 2.0), theme::nuvia::INK);
-    if play_resp.has_focus() {
-        theme::focus_ring(ui.painter(), Rect::from_center_size(btn_play_r.center(), Vec2::splat(34.0)), 17.0);
+    let ph = theme::anim_bool(ui.ctx(), play_resp.id.with("h"), play_resp.hovered(), super::motion::DUR_MICRO);
+    let (pp_off, ps_off) = super::motion::press_offset(ui.ctx(), play_resp.id, play_resp.is_pointer_button_down_on(), vec2(2.0 + 0.4 * ph, 2.0 + 0.4 * ph), vec2(1.0, 1.0));
+    let draw_pc = btn_play_r.center() + pp_off;
+    let play_fill = theme::lerp_color(theme::nuvia::LIME_BLOOM, theme::nuvia::DREAM_LILAC, ph * 0.2);
+    theme::nuvia::paint_circle(ui.painter(), draw_pc, 17.0, play_fill, theme::nuvia::INK, 1.6, ps_off, theme::nuvia::INK);
+    super::motion::focus_ring_fade(ui.ctx(), play_resp.id, ui.painter(), Rect::from_center_size(draw_pc, Vec2::splat(34.0)), 17.0, play_resp.has_focus(), false);
+    let morph = theme::anim_bool(ui.ctx(), "m-bar-play-morph", playing, super::motion::DUR_MICRO);
+    if morph < 0.99 {
+        glyphs::draw(ui, draw_pc, 22.0, glyphs::PLAY, theme::with_alpha(theme::nuvia::INK, 1.0 - morph));
     }
-    glyphs::draw(ui, btn_play_r.center(), 22.0, glyph, theme::nuvia::INK);
+    if morph > 0.01 {
+        glyphs::draw(ui, draw_pc, 22.0, glyphs::PAUSE, theme::with_alpha(theme::nuvia::INK, morph));
+    }
     if play_resp.clicked() {
         app.toggle();
     }
@@ -1063,6 +1082,12 @@ fn mobile_player_bar(app: &mut App, ui: &mut Ui, _now: f64) {
     let open_area = Rect::from_min_max(cap.left_top(), pos2(btn_play_r.left() - 2.0, cap.bottom()));
     let open_resp = ui.interact(open_area, ui.scope_id().with("m-bar-open-np"), Sense::click());
     let open_resp = named(open_resp, "Open player").on_hover_text("Open Now Playing").on_hover_cursor(egui::CursorIcon::PointingHand);
+    let oh = theme::anim_bool(ui.ctx(), open_resp.id.with("h"), open_resp.hovered(), super::motion::DUR_MICRO);
+    let op = theme::anim_bool(ui.ctx(), open_resp.id.with("p"), open_resp.is_pointer_button_down_on(), super::motion::DUR_MICRO);
+    if oh > 0.01 || op > 0.01 {
+        ui.painter().rect_filled(open_area.shrink(4.0), 12.0, theme::glass(0.05 * oh + 0.06 * op));
+    }
+    super::motion::focus_ring_fade(ui.ctx(), open_resp.id, ui.painter(), open_area.shrink(2.0), 12.0, open_resp.has_focus(), false);
     if open_resp.has_focus() {
         theme::focus_ring(ui.painter(), open_area.shrink(2.0), 14.0);
     }
@@ -1182,22 +1207,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64, frosted: bool) {
         let resp = named(resp, name)
             .on_hover_text(name)
             .on_hover_cursor(if btn_enabled { egui::CursorIcon::PointingHand } else { egui::CursorIcon::NotAllowed });
-        let h = if btn_enabled { theme::anim_bool(&ctx, resp.id.with("h"), resp.hovered(), 0.12) } else { 0.0 };
+        let h = if btn_enabled { theme::anim_bool(&ctx, resp.id.with("h"), resp.hovered(), super::motion::DUR_MICRO) } else { 0.0 };
         let pressed = btn_enabled && resp.is_pointer_button_down_on();
 
         let dark = theme::is_dark();
         let bg = if dark { theme::nuvia::SURFACE_DARK } else { theme::nuvia::SURFACE };
         let hover_bg = if dark { Color32::from_rgb(52, 48, 68) } else { Color32::from_rgb(235, 230, 255) };
-        let fill = if active {
-            theme::nuvia::DREAM_LILAC
-        } else if h > 0.05 {
-            theme::lerp_color(bg, hover_bg, h)
-        } else {
-            bg
-        };
+        let base_fill = theme::lerp_color(bg, hover_bg, h);
+        let fill = super::motion::hover_tint(&ctx, resp.id.with("act"), active, base_fill, theme::nuvia::DREAM_LILAC, super::motion::DUR_MICRO);
         let fade = if btn_enabled { 1.0 } else { 0.45 };
-        let s_off = if pressed { vec2(0.6, 0.6) } else { vec2(1.5, 1.5) };
-        let p_off = if pressed { vec2(0.8, 0.8) } else { Vec2::ZERO };
+        let (p_off, s_off) = super::motion::press_offset(&ctx, resp.id, pressed, vec2(1.5 + 0.4 * h, 1.5 + 0.4 * h), vec2(0.8, 0.8));
         let badge_rect = Rect::from_center_size(r.center() + p_off, Vec2::splat(27.0));
         theme::nuvia::paint_card(
             ui.painter(),
@@ -1209,9 +1228,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64, frosted: bool) {
             s_off,
             theme::with_alpha(theme::nuvia::INK, fade),
         );
-        if resp.has_focus() {
-            theme::focus_ring(ui.painter(), badge_rect, 7.0);
-        }
+        super::motion::focus_ring_fade(&ctx, resp.id, ui.painter(), badge_rect, 7.0, resp.has_focus(), false);
 
         (resp, h, pressed)
     };
@@ -1237,22 +1254,36 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64, frosted: bool) {
         .on_hover_cursor(if enabled { egui::CursorIcon::PointingHand } else { egui::CursorIcon::NotAllowed });
     let c = r.rect.center();
     let morph = theme::anim_bool(&ctx, "bar-play-morph", playing || app.buffering, 0.18);
-    let press_off = if enabled && r.is_pointer_button_down_on() { vec2(1.0, 1.0) } else { Vec2::ZERO };
-    let shadow_off = if enabled && r.is_pointer_button_down_on() { vec2(0.8, 0.8) } else { vec2(2.2, 2.2) };
+    let ph = if enabled { theme::anim_bool(&ctx, r.id.with("h"), r.hovered(), super::motion::DUR_MICRO) } else { 0.0 };
+    let (press_off, shadow_off) = super::motion::press_offset(
+        &ctx,
+        r.id,
+        enabled && r.is_pointer_button_down_on(),
+        vec2(2.2 + 0.5 * ph, 2.2 + 0.5 * ph),
+        vec2(1.0, 1.0),
+    );
     let play_fade = if enabled { 1.0 } else { 0.45 };
+    let play_r = 18.0 + if super::motion::decorative_enabled() { 1.0 * ph } else { 0.0 };
+    let play_fill = theme::lerp_color(theme::nuvia::LIME_BLOOM, theme::nuvia::DREAM_LILAC, ph * 0.22);
     theme::nuvia::paint_circle(
         ui.painter(),
         c + press_off,
-        18.0,
-        theme::with_alpha(theme::nuvia::LIME_BLOOM, play_fade),
+        play_r,
+        theme::with_alpha(play_fill, play_fade),
         theme::with_alpha(theme::nuvia::INK, play_fade),
         1.8,
         shadow_off,
         theme::with_alpha(theme::nuvia::INK, play_fade),
     );
-    if r.has_focus() {
-        theme::focus_ring(ui.painter(), Rect::from_center_size(c + press_off, Vec2::splat(36.0)), 18.0);
-    }
+    super::motion::focus_ring_fade(
+        &ctx,
+        r.id,
+        ui.painter(),
+        Rect::from_center_size(c + press_off, Vec2::splat(play_r * 2.0)),
+        play_r,
+        r.has_focus(),
+        false,
+    );
     let fg = theme::with_alpha(theme::nuvia::INK, play_fade);
     if app.buffering {
         let a = now as f32 * 6.0;
@@ -1330,7 +1361,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64, frosted: bool) {
     let focus = theme::anim_bool(&ctx, "bar-seek-h", total > 0.0 && !held && (sresp.hovered() || sresp.dragged() || sresp.has_focus()), 0.15);
     let (sx0, sx1) = (text_l, text_r);
     let sy = cap.bottom() - 7.0;
-    let thick = 3.0 + 2.0 * focus;
+    let thick = 4.0 + 2.0 * focus;
     let line_r = Rect::from_min_max(pos2(sx0, sy - thick / 2.0), pos2(sx1, sy + thick / 2.0));
     if sresp.has_focus() {
         theme::focus_ring(ui.painter(), line_r.expand2(vec2(2.0, 4.0)), 4.0);
@@ -1404,8 +1435,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64, frosted: bool) {
             if let Some(id) = &a.id {
                 let resp = ui.interact(r, ui.scope_id().with(("bar-artist", i)), Sense::click());
                 let resp = named(resp, &a.name).on_hover_cursor(egui::CursorIcon::PointingHand);
-                if resp.hovered() {
-                    ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, theme::text_dim()));
+                let ah = theme::anim_bool(&ctx, resp.id.with("h"), resp.hovered(), super::motion::DUR_MICRO);
+                if ah > 0.01 {
+                    ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, theme::with_alpha(theme::text_dim(), ah * afade)));
                 }
                 if resp.clicked() {
                     app.actions.push(Action::Open(Target::Artist(id.clone())));
@@ -1439,28 +1471,19 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64, frosted: bool) {
         let r = Rect::from_center_size(pos2(rslot(i), cy), Vec2::splat(28.0));
         let resp = ui.interact(r, ui.scope_id().with(("bar-r", key)), Sense::click());
         let resp = named(resp, name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let h = theme::anim_bool(&ctx, resp.id.with("h"), resp.hovered(), 0.12);
+        let h = theme::anim_bool(&ctx, resp.id.with("h"), resp.hovered(), super::motion::DUR_MICRO);
         let pressed = resp.is_pointer_button_down_on();
 
         let dark = theme::is_dark();
         let bg = if dark { theme::nuvia::SURFACE_DARK } else { theme::nuvia::SURFACE };
         let hover_bg = if dark { Color32::from_rgb(52, 48, 68) } else { Color32::from_rgb(235, 230, 255) };
-        let fill = if let Some(fc) = fill_color {
-            fc
-        } else if active {
-            theme::nuvia::DREAM_LILAC
-        } else if h > 0.05 {
-            theme::lerp_color(bg, hover_bg, h)
-        } else {
-            bg
-        };
-        let s_off = if pressed { vec2(0.6, 0.6) } else { vec2(1.5, 1.5) };
-        let p_off = if pressed { vec2(0.8, 0.8) } else { Vec2::ZERO };
+        let base_fill = theme::lerp_color(bg, hover_bg, h);
+        let target_fill = fill_color.unwrap_or(theme::nuvia::DREAM_LILAC);
+        let fill = super::motion::hover_tint(&ctx, resp.id.with("act"), active || fill_color.is_some(), base_fill, target_fill, super::motion::DUR_MICRO);
+        let (p_off, s_off) = super::motion::press_offset(&ctx, resp.id, pressed, vec2(1.5 + 0.4 * h, 1.5 + 0.4 * h), vec2(0.8, 0.8));
         let badge_rect = Rect::from_center_size(r.center() + p_off, Vec2::splat(26.0));
         theme::nuvia::paint_card(ui.painter(), badge_rect, 7.0, fill, theme::nuvia::INK, 1.4, s_off, theme::nuvia::INK);
-        if resp.has_focus() {
-            theme::focus_ring(ui.painter(), badge_rect, 7.0);
-        }
+        super::motion::focus_ring_fade(&ctx, resp.id, ui.painter(), badge_rect, 7.0, resp.has_focus(), false);
 
         (resp, h, pressed)
     };
@@ -1552,16 +1575,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64, frosted: bool) {
     }
 }
 
-/// The heloop mark, white, fitted inside `r` (the sleeve slot when nothing plays).
+/// The heloop mark, fitted inside `r` (the sleeve slot when nothing plays).
 fn paint_mark(ui: &Ui, r: Rect) {
-    mark(ui, r, Color32::from_white_alpha(170));
+    mark(ui, r, Color32::from_white_alpha(230));
 }
 
 /// The heloop mark, fitted inside `r`, tinted `tint`.
 fn mark(ui: &Ui, r: Rect, tint: Color32) {
     const MARK: &[u8] = include_bytes!("../../assets/icon/mark.png");
     const W: f32 = 256.0;
-    const H: f32 = 171.0;
+    const H: f32 = 256.0;
     let key = egui::Id::unique("heloop-mark");
     let tex = match ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(key)) {
         Some(t) => t,
@@ -1579,8 +1602,8 @@ fn mark(ui: &Ui, r: Rect, tint: Color32) {
     ui.painter().image(tex.id(), dst, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
 }
 
-/// The Nuvia 3D emblem and heloop wordmark in the sidebar.
-fn sidebar_wordmark(ui: &Ui, r: Rect, opacity: f32) {
+/// The enlarged heloop emblem in the sidebar (logo only, no text).
+fn sidebar_wordmark(ui: &Ui, r: Rect, icon_size: f32) {
     const ICON: &[u8] = include_bytes!("../../assets/icon/icon.png");
     let key = egui::Id::unique("heloop-sidebar-icon");
     let tex = match ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(key)) {
@@ -1594,21 +1617,8 @@ fn sidebar_wordmark(ui: &Ui, r: Rect, opacity: f32) {
             t
         }
     };
-    let icon_size = 32.0;
     let icon_rect = Rect::from_min_size(pos2(r.left() + 2.0, r.center().y - icon_size / 2.0), Vec2::splat(icon_size));
-    let tint = Color32::from_white_alpha((opacity * 255.0) as u8);
-    ui.painter().image(tex.id(), icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
-
-    if r.width() > 60.0 {
-        let text_x = icon_rect.right() + 8.0;
-        ui.painter().text(
-            pos2(text_x + 1.0, r.center().y),
-            egui::Align2::LEFT_CENTER,
-            "heloop",
-            theme::bold(21.0),
-            theme::text().gamma_multiply(opacity),
-        );
-    }
+    ui.painter().image(tex.id(), icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
 }
 
 /// Where Mute keeps the volume to go back to (the player bar's and the mini player's).
@@ -1664,6 +1674,7 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::pill(ui, "Clear", None, false).on_hover_text("Clear upcoming songs").clicked() {
                     app.queue.clear_upcoming();
+                    app.prefetch_next();
                     app.toast("Cleared upcoming queue");
                 }
             });
@@ -1675,10 +1686,14 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
 
 /// Current track plus everything after it. Shared by the drawer and now playing.
 pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
-    let rows = super::pages::Rows::new(app, ui.input(|i| i.time));
+    let now = ui.input(|i| i.time);
+    let rows = super::pages::Rows::new(app, now);
     let scroll_in = widgets::capture_scroll_input(ui);
     let mut first_shape = egui::layers::ShapeIdx(0);
     let mut last_shape = egui::layers::ShapeIdx(0);
+    let seq = app.ui_frame_seq;
+    let mut row_y_map = std::mem::take(&mut app.queue_row_y);
+    let mut removing = app.queue_removing;
     let out = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false).animated(true).show(ui, |ui| {
         first_shape = widgets::next_shape_idx(ui);
         if app.queue.tracks.is_empty() {
@@ -1701,12 +1716,37 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         widgets::visible_rows(ui, queue_len - start, |ui, k| {
             let i = start + k;
             let t = &queue[i];
-            // The first row is the current song.
             let current = k == 0 && has_current;
+            let rem_t = match removing {
+                Some((ri, started)) if ri == i => {
+                    let dur = (super::motion::DUR_MICRO * theme::SPEED) as f64;
+                    let p = ((now - started) / dur).clamp(0.0, 1.0) as f32;
+                    if p >= 1.0 || theme::reduced_motion() {
+                        acts.push(Action::QueueRemove(i));
+                        removing = None;
+                        1.0
+                    } else {
+                        super::motion::request_anim_repaint(ui.ctx());
+                        super::motion::ease_out(p)
+                    }
+                }
+                _ => 0.0,
+            };
+            let target_y = ui.cursor().top();
+            let dy = super::motion::row_y_offset(ui.ctx(), &mut row_y_map, &t.id, str::to_owned, target_y, seq, queue_len);
+            let row_start = widgets::next_shape_idx(ui);
             let o = widgets::RowOpts { current, added_by: by.get(&t.id).cloned(), ..rows.opts(liked, t, None, false) };
-            let resp = widgets::track_row(ui, t, &o, acts);
+            let resp = ui.scope(|ui| {
+                if rem_t > 0.01 {
+                    ui.multiply_opacity(1.0 - rem_t);
+                }
+                widgets::track_row(ui, t, &o, acts)
+            }).inner;
+            if rem_t > 0.01 {
+                let full_h = resp.rect.height();
+                ui.add_space(-(full_h * rem_t));
+            }
             if resp.clicked() {
-                // The playing row pauses/resumes instead of doing nothing.
                 acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
             }
             if !current && !is_guest {
@@ -1738,41 +1778,55 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                     || resp.has_focus()
                     || ui.rect_contains_pointer(Rect::from_min_max(resp.rect.min, pos2(resp.rect.right() + 42.0, resp.rect.bottom())));
 
-                let paint_btn = |ui: &Ui, rect: Rect, r: &egui::Response, glyph: char| {
-                    if show {
-                        ui.painter().circle_filled(rect.center(), 13.0, theme::surface_fill());
-                        ui.painter().circle_stroke(rect.center(), 13.0, egui::Stroke::new(1.2, theme::nuvia::INK));
+                let show_t = theme::anim_bool(ui.ctx(), resp.id.with("qbtns"), show, super::motion::DUR_MICRO);
+                let paint_btn = |ui: &Ui, rect: Rect, r: &egui::Response, glyph: char, alpha: f32| {
+                    if alpha <= 0.01 {
+                        return;
                     }
-                    if r.has_focus() {
-                        theme::focus_ring(ui.painter(), rect, 13.0);
-                    }
-                    icon_at(ui, rect.center(), glyph, 13.0, if show { theme::text() } else { theme::text_dim() });
+                    let bh = theme::anim_bool(ui.ctx(), r.id.with("h"), r.hovered(), super::motion::DUR_MICRO);
+                    let (p_off, _) = super::motion::press_offset(ui.ctx(), r.id, r.is_pointer_button_down_on(), Vec2::ZERO, vec2(0.8, 0.8));
+                    let c = rect.center() + p_off;
+                    let fill = theme::lerp_color(theme::surface_fill(), theme::nuvia::DREAM_LILAC, bh * 0.45);
+                    ui.painter().circle_filled(c, 13.0, theme::with_alpha(fill, alpha));
+                    ui.painter().circle_stroke(c, 13.0, egui::Stroke::new(1.2, theme::with_alpha(theme::nuvia::INK, alpha)));
+                    super::motion::focus_ring_fade(ui.ctx(), r.id, ui.painter(), Rect::from_center_size(c, Vec2::splat(26.0)), 13.0, r.has_focus(), false);
+                    let fg = theme::lerp_color(theme::text_dim(), theme::text(), bh);
+                    icon_at(ui, c, glyph, 13.0, theme::with_alpha(fg, alpha));
                 };
 
                 if let Some(r) = &upr {
-                    if show || r.has_focus() {
-                        paint_btn(ui, up, r, icon::CHEVRON_UP);
-                    }
+                    let a = if r.has_focus() { 1.0 } else { show_t };
+                    paint_btn(ui, up, r, icon::CHEVRON_UP, a);
                     if r.clicked() {
                         acts.push(Action::QueueMove(i, i - 1));
                     }
                 }
                 if let Some(r) = &dnr {
-                    if show || r.has_focus() {
-                        paint_btn(ui, dn, r, icon::CHEVRON_DOWN);
-                    }
+                    let a = if r.has_focus() { 1.0 } else { show_t };
+                    paint_btn(ui, dn, r, icon::CHEVRON_DOWN, a);
                     if r.clicked() {
                         acts.push(Action::QueueMove(i, i + 1));
                     }
                 }
-                paint_btn(ui, x, &xr, icon::X);
-                if xr.clicked() {
-                    acts.push(Action::QueueRemove(i));
+                let x_a = if xr.has_focus() { 1.0 } else { show_t.max(0.45) };
+                paint_btn(ui, x, &xr, icon::X, x_a);
+                if xr.clicked() && removing.is_none() {
+                    if theme::reduced_motion() {
+                        acts.push(Action::QueueRemove(i));
+                    } else {
+                        removing = Some((i, now));
+                    }
                 }
+            }
+            let row_end = widgets::next_shape_idx(ui);
+            if dy.abs() > 0.5 {
+                super::motion::translate_shape_range(ui, row_start, row_end, vec2(0.0, dy));
             }
         });
         last_shape = widgets::next_shape_idx(ui);
     });
+    app.queue_row_y = row_y_map;
+    app.queue_removing = removing;
     widgets::rubber_band_y(ui, &out, scroll_in, first_shape, last_shape);
 }
 
@@ -1784,7 +1838,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
         return;
     }
     let age = (now - shown) as f32;
-    let t = theme::ease_out(age / 0.25) * (1.0 - ((age - 4.1) / 0.4).clamp(0.0, 1.0));
+    let t = theme::ease_out(age / 0.25) * (1.0 - ((age - 3.6) / 0.4).clamp(0.0, 1.0));
     let screen = ctx.content_rect();
     let y_base = if screen.height() < 200.0 {
         screen.center().y + 22.0
@@ -1793,10 +1847,11 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
     } else {
         screen.bottom() - app.bar_height() - 16.0
     };
+    let y_slide = if theme::reduced_motion() { 0.0 } else { super::motion::SLIDE_RISE_PX * (1.0 - t) };
     egui::Area::new(egui::Id::unique("toast"))
         .order(egui::Order::Tooltip)
         .pivot(Align2::CENTER_BOTTOM)
-        .fixed_pos(Pos2::new(screen.center().x, y_base + 14.0 * (1.0 - t)))
+        .fixed_pos(Pos2::new(screen.center().x, y_base + y_slide))
         .show(ctx, |ui| {
             ui.set_opacity(t);
             egui::Frame::new()

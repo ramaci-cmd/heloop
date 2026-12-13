@@ -79,8 +79,20 @@ pub enum Req {
     /// mid-song): played without a lookup, and the video if it won't. `track`: the song as
     /// the UI lists it, for a hi-res source's search.
     Play { video_id: String, generation: u64, at: std::time::Duration, report: bool, song_of: Option<Track>, song: Option<Track>, track: Option<Track> },
-    /// Resolve and download a track ahead of time so skipping to it is instant.
-    Prefetch { video_id: String, song_of: Option<Track>, track: Option<Track> },
+    /// Resolve and download a track ahead of time so transitions and skips are instant.
+    Prefetch {
+        video_id: String,
+        song_of: Option<Track>,
+        track: Option<Track>,
+        current_track: Option<Track>,
+        mode: crate::audio::NextMode,
+        smart: Option<crate::transition::TransitionSettings>,
+        smart_outro: bool,
+    },
+    /// Drop any prefetched / prepared next track (queue changed).
+    CancelPrefetch,
+    /// Commit metadata & watchtime after the audio thread transitioned directly into a prepared track.
+    CommitTransition { generation: u64, video_id: String, listed: String, report: bool },
     /// Warm up only the stream URL for a lookahead track (`i + 2`) without downloading bytes.
     WarmUrl { video_id: String, song_of: Option<Track> },
     Like { video_id: String, like: bool },
@@ -111,6 +123,10 @@ pub enum Req {
     SpotifyPrevious,
     SpotifySeek { position_ms: u64 },
     SpotifyPollState,
+    /// Fetch up to 50 recent Spotify plays (always limit=50, deduplicated locally).
+    SyncSpotifyHistory,
+    /// Resolve missing title/artist/thumb metadata for ID-only local history records.
+    ResolveHistoryMeta(Vec<String>),
     /// Fetch real public artist genre & related-artist signals (iTunes/Deezer) for ranking.
     EnrichArtists(Vec<String>),
 }
@@ -123,6 +139,8 @@ impl Req {
             Req::SpotifyCancelAuth => "Spotify authorization",
             Req::SpotifyLogout => "Signing out of Spotify",
             Req::SpotifyPlay { .. } | Req::SpotifyPause | Req::SpotifyNext | Req::SpotifyPrevious | Req::SpotifySeek { .. } | Req::SpotifyPollState => "Spotify playback",
+            Req::SyncSpotifyHistory => "Syncing Spotify history",
+            Req::ResolveHistoryMeta(_) => "Loading track details",
             Req::EnrichArtists(_) => "Artist metadata",
             Req::Home(_) | Req::HomeMore(_) => "Loading home",
             Req::MoreQuickPicks(_) => "Loading more picks",
@@ -153,6 +171,8 @@ impl Req {
             Req::PlayCollection { .. } => "Playback",
             Req::Play { .. } => "Playback",
             Req::Prefetch { .. } => "Prefetch",
+            Req::CancelPrefetch => "Cancel prefetch",
+            Req::CommitTransition { .. } => "Commit transition",
             Req::WarmUrl { .. } => "Warm URL",
             Req::Like { .. } | Req::LikeMany { .. } => "Like",
             Req::Dislike(_) => "Dislike",
@@ -171,7 +191,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::Art { .. } | Req::AppleArtist { .. } | Req::AppleCover { .. } | Req::ArtistSignature { .. } | Req::Prefetch { .. } | Req::WarmUrl { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::LyricsExtras { .. } | Req::SpotifyPollState | Req::EnrichArtists(_))
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::Art { .. } | Req::AppleArtist { .. } | Req::AppleCover { .. } | Req::ArtistSignature { .. } | Req::Prefetch { .. } | Req::CancelPrefetch | Req::CommitTransition { .. } | Req::WarmUrl { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::LyricsExtras { .. } | Req::SpotifyPollState | Req::EnrichArtists(_))
     }
 }
 
@@ -332,6 +352,12 @@ pub enum Resp {
         related: Vec<(String, Vec<String>)>,
     },
     PlaybackAcknowledged,
+    SyncedSpotifyHistory {
+        records: Vec<crate::local_data::ListeningRecord>,
+        needs_reauth: bool,
+        error: Option<String>,
+    },
+    ResolvedHistoryMeta(Vec<(String, crate::local_data::TrackMeta)>),
     Error(String),
 }
 
@@ -471,6 +497,7 @@ pub async fn like_many(api: &ytmapi::Api, ids: Vec<String>, like: bool, mut prog
 /// A video id and its stream buffer.
 type StreamSlot = Arc<std::sync::Mutex<Option<(String, Arc<Shared>)>>>;
 type StandbySlot = Arc<std::sync::Mutex<Option<(String, Arc<Shared>, crate::audio::TrackDecoder)>>>;
+type PreparedMetaSlot = Arc<std::sync::Mutex<Option<(String, Arc<Shared>, Option<Track>, Option<hires::Info>)>>>;
 type WarmUrls = Arc<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, (Source, ResolvedStream))>>>;
 type SongCell = Arc<tokio::sync::OnceCell<Option<Track>>>;
 
@@ -503,10 +530,18 @@ pub struct Backend {
     prefetched: StreamSlot,
     /// Pre-decoded standby stream ready for instant `AudioCmd::Start`.
     standby: StandbySlot,
+    /// Metadata for the stream currently held by the audio thread via `AudioCmd::PrepareNext`.
+    prepared_meta: PreparedMetaSlot,
+    /// Monotonic counter invalidated whenever prefetch is replaced or cancelled.
+    prefetch_seq: Arc<std::sync::atomic::AtomicU64>,
+    /// Recent lyrics sets keyed by `video_id`, shared between lyrics prefetch and transition analysis.
+    recent_lyrics: Arc<std::sync::Mutex<std::collections::HashMap<String, LyricsSet>>>,
     /// Warmed-up YouTube stream URLs for `i + 2` lookahead tracks (no audio bytes downloaded).
     warm_urls: WarmUrls,
     /// True when the current play was dispatched to an external Spotify Connect device.
     spotify_remote: Arc<std::sync::atomic::AtomicBool>,
+    /// Cached Spotify track ID -> resolved YouTube Music track, shared by `Req::Play` and `prefetch`.
+    spotify_matches: Arc<std::sync::Mutex<std::collections::HashMap<String, Track>>>,
     /// The stream most recently started, kept so a replay of a fully downloaded song
     /// (repeat one, restart) doesn't download it again.
     current: StreamSlot,
@@ -533,6 +568,41 @@ pub struct Backend {
     pathfinder: Arc<tokio::sync::Mutex<Option<(String, std::time::Instant, Arc<crate::transfer::spotify::Client>)>>>,
 }
 
+fn map_plan_to_next_mode(
+    plan: &crate::transition::TransitionPlan,
+    fallback_mode: crate::audio::NextMode,
+    automix: bool,
+    low_end_clash: bool,
+) -> crate::audio::NextMode {
+    use crate::audio::NextMode;
+    use crate::transition::TransitionType;
+    match plan.tipe {
+        TransitionType::PureGapless => NextMode::Gapless,
+        TransitionType::Overlap | TransitionType::CleanHandoff | TransitionType::Gapless => {
+            plan.to_exec_with(low_end_clash).map_or(fallback_mode, NextMode::Smart)
+        }
+        TransitionType::Fallback => {
+            if automix {
+                NextMode::Plain
+            } else {
+                fallback_mode
+            }
+        }
+    }
+}
+
+/// Advance an already-buffered standby decoder past leading silence off the audio thread.
+fn skip_decoder_samples(decoder: &mut stream::TrackDecoder, secs: f32) {
+    let rate = rodio::Source::sample_rate(decoder).get() as f64;
+    let ch = rodio::Source::channels(decoder).get().max(1) as u64;
+    let frames = (secs.clamp(0.0, 8.0) as f64 * rate).round() as u64;
+    for _ in 0..frames.saturating_mul(ch) {
+        if decoder.next().is_none() {
+            break;
+        }
+    }
+}
+
 impl Backend {
     pub fn new(
         storage: PathBuf,
@@ -547,6 +617,7 @@ impl Backend {
             .build()?;
         std::fs::create_dir_all(&storage)?;
         let data_dir = storage;
+        crate::transition::init_cache(&data_dir);
         let http = crate::proxy::http();
         let lyrics = Arc::new(lyrics::Client::new(http.clone(), &data_dir));
         let translate = Arc::new(crate::translate::Client::new(http, &data_dir));
@@ -584,8 +655,12 @@ impl Backend {
             wake,
             prefetched: Default::default(),
             standby: Default::default(),
+            prepared_meta: Default::default(),
+            prefetch_seq: Default::default(),
+            recent_lyrics: Default::default(),
             warm_urls: Default::default(),
             spotify_remote: Default::default(),
+            spotify_matches: Default::default(),
             current: Default::default(),
             data_dir,
             lyrics,
@@ -1494,11 +1569,15 @@ impl Backend {
                 }
                 Req::Radio { seed, song_of } => {
                     // A music video's radio is music videos; its song's is songs, as from the
-                    // song itself. The lookup is shared with its play's (one per video).
-                    let song = self.song_version(&seed, song_of.as_ref(), PREFETCH_SONG_WAIT).await;
-                    let from = song.as_ref().map_or(&seed, |s| &s.id);
+                    // song itself. Spotify tracks resolve to their YouTube Music counterpart first.
+                    let ytm_seed = if is_spotify_id(&seed) {
+                        self.resolve_spotify_track(&seed, song_of.as_ref()).await.map(|m| m.id)
+                    } else {
+                        self.song_version(&seed, song_of.as_ref(), PREFETCH_SONG_WAIT).await.map(|s| s.id)
+                    };
+                    let from = ytm_seed.as_deref().unwrap_or(&seed);
                     let mut tracks = ytm::radio(api, from, false, 50).await?;
-                    tracks.retain(|t| t.id != *from);
+                    tracks.retain(|t| t.id != *from && t.id != seed);
                     Resp::Radio { seed, tracks }
                 }
                 Req::PlayCollection { target } => {
@@ -1570,25 +1649,22 @@ impl Backend {
                             }
                         }
                         self.spotify_remote.store(false, Ordering::Relaxed);
-                        if let Some(ref sp_track) = track {
-                            let query = format!("{} {}", sp_track.title, sp_track.artist_line());
-                            if let Ok(hits) = ytm::search_songs(api, query.trim(), me).await
-                                && let Some(matched) = hits.into_iter().next()
+                        if let Some(ref sp_track) = track
+                            && let Some(matched) = self.resolve_spotify_track(&video_id, Some(sp_track)).await
+                        {
+                            let _ = self.tx.send(Resp::PlayingAs {
+                                generation,
+                                listed: video_id.clone(),
+                                song: Some(matched.clone()),
+                            });
+                            (self.wake)();
+                            return match self
+                                .start_playback(&video_id, None, Some(matched), Some(sp_track), generation, at, report)
+                                .await
                             {
-                                let _ = self.tx.send(Resp::PlayingAs {
-                                    generation,
-                                    listed: video_id.clone(),
-                                    song: Some(matched.clone()),
-                                });
-                                (self.wake)();
-                                return match self
-                                    .start_playback(&video_id, None, Some(matched), Some(sp_track), generation, at, report)
-                                    .await
-                                {
-                                    Ok(()) => Ok(None),
-                                    Err(e) => Ok(Some(Resp::PlayError { generation, msg: format!("{e:#}") })),
-                                };
-                            }
+                                Ok(()) => Ok(None),
+                                Err(e) => Ok(Some(Resp::PlayError { generation, msg: format!("{e:#}") })),
+                            };
                         }
                         return Ok(Some(Resp::PlayError {
                             generation,
@@ -1601,8 +1677,25 @@ impl Backend {
                         Err(e) => Resp::PlayError { generation, msg: format!("{e:#}") },
                     }
                 },
-                Req::Prefetch { video_id, song_of, track } => {
-                    self.prefetch(video_id, song_of, track).await?;
+                Req::Prefetch { video_id, song_of, track, current_track, mode, smart, smart_outro } => {
+                    self.prefetch(video_id, song_of, track, current_track, mode, smart, smart_outro).await?;
+                    return Ok(None);
+                }
+                Req::CancelPrefetch => {
+                    self.prefetch_seq.fetch_add(1, Ordering::AcqRel);
+                    self.audio.send(AudioCmd::ClearPrepared);
+                    self.prepared_meta.lock().unwrap().take();
+                    if let Some((_, s, d)) = self.standby.lock().unwrap().take() {
+                        drop(d);
+                        s.cancel();
+                    }
+                    if let Some((_, s)) = self.prefetched.lock().unwrap().take() {
+                        s.cancel();
+                    }
+                    return Ok(None);
+                }
+                Req::CommitTransition { generation, video_id, listed, report } => {
+                    self.commit_transition(generation, video_id, listed, report);
                     return Ok(None);
                 }
                 Req::WarmUrl { video_id, song_of } => {
@@ -1798,6 +1891,122 @@ impl Backend {
                     client.play(None, Some(&uris), position_ms).await?;
                     Resp::PlaybackAcknowledged
                 }
+                Req::SyncSpotifyHistory => {
+                    let mut client = self.spotify.write().await;
+                    if client.tokens().is_none() {
+                        return Ok(Some(Resp::SyncedSpotifyHistory {
+                            records: Vec::new(),
+                            needs_reauth: true,
+                            error: Some("Spotify authorization missing. Sign in to Spotify in Settings to sync history.".into()),
+                        }));
+                    }
+                    if !client.has_recently_played_scope() {
+                        return Ok(Some(Resp::SyncedSpotifyHistory {
+                            records: Vec::new(),
+                            needs_reauth: true,
+                            error: Some("Spotify needs re-authorization in Settings to grant 'user-read-recently-played' for sync.".into()),
+                        }));
+                    }
+                    match client.get_recently_played().await {
+                        Ok(resp) => {
+                            let mut records = Vec::with_capacity(resp.items.len());
+                            for item in resp.items {
+                                let Some(played_at_unix) = crate::local_data::parse_iso8601_unix(&item.played_at) else {
+                                    continue;
+                                };
+                                let dur_secs = ((item.track.duration_ms / 1000) as u32).max(1);
+                                let artist = item
+                                    .track
+                                    .artists
+                                    .iter()
+                                    .map(|a| a.name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                let thumb_url = item
+                                    .track
+                                    .album
+                                    .as_ref()
+                                    .and_then(|a| a.images.first())
+                                    .map(|img| img.url.clone());
+                                records.push(crate::local_data::ListeningRecord {
+                                    provider: "spotify".into(),
+                                    track_id: item.track.id,
+                                    played_at_unix,
+                                    listened_seconds: dur_secs,
+                                    completed: true,
+                                    title: Some(item.track.name),
+                                    artist: (!artist.is_empty()).then_some(artist),
+                                    album: item.track.album.map(|a| a.name),
+                                    thumb_url,
+                                    duration_secs: Some(dur_secs),
+                                    last_position_secs: None,
+                                    after_transition: false,
+                                    imported: true,
+                                });
+                            }
+                            Resp::SyncedSpotifyHistory {
+                                records,
+                                needs_reauth: false,
+                                error: None,
+                            }
+                        }
+                        Err(e) => {
+                            let (needs_reauth, msg) = classify_spotify_sync_error(&e);
+                            Resp::SyncedSpotifyHistory {
+                                records: Vec::new(),
+                                needs_reauth,
+                                error: Some(msg),
+                            }
+                        }
+                    }
+                }
+                Req::ResolveHistoryMeta(ids) => {
+                    let mut seen = std::collections::HashSet::new();
+                    let batch: Vec<String> = ids
+                        .into_iter()
+                        .filter(|id| seen.insert(id.clone()))
+                        .take(20)
+                        .collect();
+                    let results = futures_util::future::join_all(batch.into_iter().map(|id| async move {
+                        let info = ytm::track_info(api, &id).await;
+                        (id, info)
+                    }))
+                    .await;
+                    let mut out = Vec::new();
+                    for (id, res) in results {
+                        let is_yt = crate::local_data::is_yt_video_id(&id);
+                        match res {
+                            Ok(Some(t)) => {
+                                let line = t.artist_line();
+                                let title = (!t.title.trim().is_empty() && t.title.trim() != id).then_some(t.title);
+                                let thumb_url = is_yt
+                                    .then(|| format!("https://i.ytimg.com/vi_webp/{id}/mqdefault.webp"))
+                                    .or_else(|| crate::model::pick(&t.thumbs, 60).map(|u| crate::model::sized(u, 120)));
+                                out.push((
+                                    id,
+                                    crate::local_data::TrackMeta {
+                                        title,
+                                        artist: (!line.is_empty()).then_some(line),
+                                        album: t.album.map(|a| a.name),
+                                        thumb_url,
+                                        duration_secs: t.duration,
+                                    },
+                                ));
+                            }
+                            Ok(None) | Err(_) if is_yt => {
+                                out.push((
+                                    id.clone(),
+                                    crate::local_data::TrackMeta {
+                                        thumb_url: Some(format!("https://i.ytimg.com/vi_webp/{id}/mqdefault.webp")),
+                                        ..Default::default()
+                                    },
+                                ));
+                            }
+                            Ok(None) | Err(_) => {}
+                        }
+                    }
+                    Resp::ResolvedHistoryMeta(out)
+                }
                 Req::SpotifyPause => {
                     let mut client = self.spotify.write().await;
                     client.pause().await?;
@@ -1923,55 +2132,410 @@ impl Backend {
         Ok(Resp::Uploaded { done, failed })
     }
 
-    /// Open the next song's stream ahead of time, once the playing one has downloaded,
-    /// and pre-decode its container headers into `standby`.
-    /// `song_of`: the music video it stands for, whose song version is what will play.
-    /// `track`: the song as listed, for a hi-res source's search.
-    async fn prefetch(&self, video_id: String, song_of: Option<Track>, track: Option<Track>) -> anyhow::Result<()> {
+    /// Resolve a Spotify track to its YouTube Music counterpart using the same search logic
+    /// for both `Req::Play` and `prefetch`, caching the match so it isn't searched twice.
+    async fn resolve_spotify_track(&self, sp_id: &str, track: Option<&Track>) -> Option<Track> {
+        if let Some(cached) = self.spotify_matches.lock().unwrap().get(sp_id).cloned() {
+            return Some(cached);
+        }
+        let sp_track = track?;
+        let query = format!("{} {}", sp_track.title, sp_track.artist_line());
+        let hits = ytm::search_songs(&self.api, query.trim(), self.is_logged_in()).await.ok()?;
+        let matched = hits.into_iter().next()?;
+        let mut cache = self.spotify_matches.lock().unwrap();
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(sp_id.to_owned(), matched.clone());
+        Some(matched)
+    }
+
+    /// Open the next song's stream ahead of time and pre-decode its container headers.
+    /// Runs a parallel 4.5 s lyrics prefetch for `lookahead(1)` without delaying audio setup,
+    /// and computes a `TransitionPlan` when smart transition is active.
+    async fn prefetch(
+        &self,
+        video_id: String,
+        song_of: Option<Track>,
+        track: Option<Track>,
+        current_track: Option<Track>,
+        mode: crate::audio::NextMode,
+        smart: Option<crate::transition::TransitionSettings>,
+        smart_outro: bool,
+    ) -> anyhow::Result<()> {
+        const LYRICS_PREFETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(4500);
+
         if self.is_spotify_remote() {
             return Ok(());
         }
+        let seq = self.prefetch_seq.fetch_add(1, Ordering::AcqRel) + 1;
         // For the play it was asked during: a skip in the meantime makes it moot.
         let generation = self.audio.status.wanted_gen.load(Ordering::Relaxed);
-        // Looked up now, so the play doesn't wait for it.
-        let song = self.song_version(&video_id, song_of.as_ref(), PREFETCH_SONG_WAIT).await;
+        let listed_id = video_id.clone();
+        // Looked up now, so the play doesn't wait for it. Spotify fallback tracks resolve via
+        // the exact same matcher as `Req::Play`.
+        let song = if is_spotify_id(&video_id) {
+            let Some(matched) = self.resolve_spotify_track(&video_id, track.as_ref()).await else {
+                log::info!("prefetch: no YouTube match for Spotify track {video_id}");
+                return Ok(());
+            };
+            Some(matched)
+        } else {
+            self.song_version(&video_id, song_of.as_ref(), PREFETCH_SONG_WAIT).await
+        };
         let meta = song.clone().or_else(|| song_of.clone()).or_else(|| track);
-        let video_id = song.map_or(video_id, |s| s.id);
-        // Let the playing song finish downloading first: it gets the whole bandwidth.
-        let playing = self.current.lock().unwrap().as_ref().map(|(_, s)| s.clone());
-        if let Some(s) = playing {
-            s.finished().await;
+        let video_id = song.as_ref().map_or(video_id, |s| s.id.clone());
+
+        // Start parallel lyrics prefetch immediately if track duration is already known,
+        // so it overlaps network stream setup without delaying `PrepareNext`.
+        let mut lyrics_rx = if let Some(mut l_track) = meta.clone().filter(|t| t.duration.is_some()) {
+            l_track.id = video_id.clone();
+            let (ltx, lrx) = tokio::sync::oneshot::channel();
+            let this = self.clone();
+            self.rt.spawn(async move {
+                let res = tokio::time::timeout(LYRICS_PREFETCH_TIMEOUT, this.lyrics_for_known(&l_track))
+                    .await
+                    .ok();
+                let _ = ltx.send(res);
+            });
+            Some(lrx)
+        } else {
+            None
+        };
+
+        // Give the playing song up to 5 s of full bandwidth first, without starving the 30 s window.
+        let playing_pair = self.current.lock().unwrap().clone();
+        if let Some((_, ref s)) = playing_pair {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), s.finished()).await;
         }
         if self.is_spotify_remote()
+            || self.prefetch_seq.load(Ordering::Acquire) != seq
             || self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
+            || self.prepared_meta.lock().unwrap().as_ref().is_some_and(|(id, _, _, _)| *id == video_id)
             || self.standby.lock().unwrap().as_ref().is_some_and(|(id, _, _)| *id == video_id)
             || self.prefetched.lock().unwrap().as_ref().is_some_and(|(id, _)| *id == video_id)
         {
             return Ok(());
         }
-        log::debug!("prefetch {video_id}");
+        log::info!("prefetch: start {listed_id} -> {video_id} (mode {mode:?}, smart={})", smart.is_some());
         let shared = self.open_stream(&video_id, true, meta.as_ref(), None).await?;
-        if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation || self.is_spotify_remote() {
+        if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
+            || self.prefetch_seq.load(Ordering::Acquire) != seq
+            || self.is_spotify_remote()
+        {
             shared.cancel();
             return Ok(());
         }
+
+        // If `meta` lacked a listed duration, start the bounded lyrics prefetch now using stream duration.
+        if lyrics_rx.is_none()
+            && shared.duration_ms > 0
+            && let Some(mut l_track) = meta.clone()
+        {
+            l_track.id = video_id.clone();
+            l_track.duration = Some((shared.duration_ms / 1000) as u32);
+            let (ltx, lrx) = tokio::sync::oneshot::channel();
+            let this = self.clone();
+            self.rt.spawn(async move {
+                let res = tokio::time::timeout(LYRICS_PREFETCH_TIMEOUT, this.lyrics_for_known(&l_track))
+                    .await
+                    .ok();
+                let _ = ltx.send(res);
+            });
+            lyrics_rx = Some(lrx);
+        }
+
+        let ready_lyrics_b = if let Some(rx) = &mut lyrics_rx {
+            match rx.try_recv() {
+                Ok(done) => {
+                    lyrics_rx = None;
+                    done
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                    lyrics_rx = None;
+                    None
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => None,
+            }
+        } else {
+            None
+        }
+        .or_else(|| self.cached_lyrics(&video_id));
+
+        let current_pair = self.current.lock().unwrap().clone().or(playing_pair);
+        let a_id = current_pair
+            .as_ref()
+            .map(|(id, _)| id.clone())
+            .or_else(|| current_track.as_ref().map(|t| t.id.clone()))
+            .unwrap_or_default();
+        let a_shared = current_pair.as_ref().map(|(_, s)| s.clone());
+        let lyrics_a = self.cached_lyrics(&a_id);
+        let live_rms_a = self.audio.status.current_body_rms();
+        let live_bpm_a = self.audio.status.bpm();
+
         let shared_for_decode = shared.clone();
         let vid_for_decode = video_id.clone();
-        match tokio::task::spawn_blocking(move || stream::decoder_standby(shared_for_decode)).await {
-            Ok(Ok(decoder)) => {
-                if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation || self.is_spotify_remote() {
+        let vid_for_plan = video_id.clone();
+        let meta_for_plan = meta.clone();
+        let cur_track_for_plan = current_track.clone();
+        let smart_for_plan = smart.clone();
+        let a_id_for_plan = a_id.clone();
+        let a_shared_for_plan = a_shared.clone();
+        let lyrics_a_for_plan = lyrics_a.clone();
+
+        let prep_res = tokio::task::spawn_blocking(move || -> anyhow::Result<(stream::TrackDecoder, crate::audio::NextMode, Option<crate::transition::TransitionPlan>, bool)> {
+            let mut decoder = stream::decoder_standby(shared_for_decode.clone())?;
+            let Some(mut cfg) = smart_for_plan else {
+                return Ok((decoder, mode, None, true));
+            };
+            cfg.bpm_a = live_bpm_a;
+            cfg.bpm_b = shared_for_decode.tempo.get().copied().flatten();
+            let dur_a = crate::transition::resolve_duration_secs(a_shared_for_plan.as_deref(), cur_track_for_plan.as_ref()).unwrap_or(0.0);
+            let dur_b = crate::transition::resolve_duration_secs(Some(&shared_for_decode), meta_for_plan.as_ref()).unwrap_or(0.0);
+            let mut prof_a = crate::transition::analyze_track_with_opts(
+                &a_id_for_plan,
+                dur_a,
+                lyrics_a_for_plan.as_ref(),
+                a_shared_for_plan.as_ref(),
+                cfg.battery_saver,
+            );
+            if let Some(rms) = live_rms_a {
+                prof_a.loudness = Some(rms);
+            }
+            let prof_b = crate::transition::analyze_track_with_opts(
+                &vid_for_plan,
+                dur_b,
+                ready_lyrics_b.as_ref(),
+                Some(&shared_for_decode),
+                cfg.battery_saver,
+            );
+            let plan = crate::transition::plan_transition(&prof_a, &prof_b, &cfg);
+            let low_end_clash = crate::transition::low_end_clash_detected(&prof_a, &prof_b, cfg.battery_saver);
+            log::info!(
+                "transition plan ({} -> {}): type={:?}, D={:.2}s, b_offset={:.2}s, a_cut={:.2}s, gain_b={:.3}, low_hp={}, cost={:.2}, compat={:.2}, confA=({:.2},{:.2}), confB=({:.2},{:.2}), runner_up={:?}, reason={}",
+                a_id_for_plan,
+                vid_for_plan,
+                plan.tipe,
+                plan.durasi,
+                plan.b_start_offset,
+                plan.a_cut,
+                plan.gain_b,
+                low_end_clash,
+                plan.chosen_cost,
+                plan.compat_score,
+                plan.confidence_a.lyrics,
+                plan.confidence_a.audio,
+                plan.confidence_b.lyrics,
+                plan.confidence_b.audio,
+                plan.runner_up.as_ref().map(|r| (r.tipe, r.durasi, r.total_cost)),
+                plan.alasan
+            );
+            let eff_mode = map_plan_to_next_mode(&plan, mode, cfg.automix, low_end_clash);
+            if matches!(eff_mode, crate::audio::NextMode::Smart(_)) && plan.b_start_offset > 0.02 {
+                skip_decoder_samples(&mut decoder, plan.b_start_offset);
+            }
+            Ok((decoder, eff_mode, Some(plan), prof_a.has_tail))
+        })
+        .await;
+
+        match prep_res {
+            Ok(Ok((decoder, eff_mode, initial_plan, a_had_tail))) => {
+                if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
+                    || self.prefetch_seq.load(Ordering::Acquire) != seq
+                    || self.is_spotify_remote()
+                {
                     drop(decoder);
                     shared.cancel();
                     return Ok(());
                 }
-                if let Some((_, old, old_dec)) = self.standby.lock().unwrap().replace((video_id, shared, decoder)) {
-                    drop(old_dec);
-                    old.cancel();
+                let info = shared.info.clone().map(|mut info| {
+                    info.sample_rate = Some(rodio::Source::sample_rate(&decoder).get());
+                    info.channels = Some(rodio::Source::channels(&decoder).get() as u8);
+                    info
+                });
+                let send_to_audio = eff_mode != crate::audio::NextMode::Plain
+                    && !self.audio.status.bit_perfect()
+                    && !shared.is_atmos();
+                if send_to_audio {
+                    if let Some((_, old, old_dec)) = self.standby.lock().unwrap().take() {
+                        drop(old_dec);
+                        if !Arc::ptr_eq(&old, &shared) {
+                            old.cancel();
+                        }
+                    }
+                    if let Some((_, old)) = self.prefetched.lock().unwrap().take()
+                        && !Arc::ptr_eq(&old, &shared)
+                    {
+                        old.cancel();
+                    }
+                    *self.prepared_meta.lock().unwrap() = Some((video_id.clone(), shared.clone(), song.clone(), info.clone()));
+                    self.audio.send(AudioCmd::PrepareNext {
+                        for_generation: generation,
+                        video_id: video_id.clone(),
+                        decoder,
+                        shared: shared.clone(),
+                        mode: eff_mode,
+                    });
+                    log::info!("prefetch: ready {vid_for_decode} (prepared {eff_mode:?})");
+                    if smart_outro {
+                        self.spawn_outro_analysis(
+                            generation,
+                            seq,
+                            a_id.clone(),
+                            a_shared.clone(),
+                            current_track.clone(),
+                            lyrics_a.clone(),
+                            shared.clone(),
+                        );
+                    }
+                } else {
+                    self.prepared_meta.lock().unwrap().take();
+                    if let Some((_, old, old_dec)) = self.standby.lock().unwrap().replace((video_id.clone(), shared.clone(), decoder)) {
+                        drop(old_dec);
+                        if !Arc::ptr_eq(&old, &shared) {
+                            old.cancel();
+                        }
+                    }
+                    if let Some((_, old)) = self.prefetched.lock().unwrap().take()
+                        && !Arc::ptr_eq(&old, &shared)
+                    {
+                        old.cancel();
+                    }
+                    log::info!("prefetch: ready {vid_for_decode} (standby)");
                 }
-                if let Some((_, old)) = self.prefetched.lock().unwrap().take() {
-                    old.cancel();
+
+                // If parallel lyrics prefetch or A's tail download was still running, refine the plan once ready
+                // without ever having delayed the initial `PrepareNext` above.
+                let need_refine = smart.is_some()
+                    && !self.audio.status.bit_perfect()
+                    && !shared.is_atmos()
+                    && (lyrics_rx.is_some() || (!a_had_tail && a_shared.is_some()));
+                if need_refine {
+                    let this = self.clone();
+                    let smart_cfg = smart.unwrap();
+                    let vid = video_id.clone();
+                    self.rt.spawn(async move {
+                        let new_lyrics_b = match lyrics_rx {
+                            Some(rx) => rx.await.ok().flatten(),
+                            None => None,
+                        }
+                        .or_else(|| this.cached_lyrics(&vid));
+                        if !a_had_tail
+                            && let Some(ref s_a) = a_shared
+                            && !s_a.is_complete()
+                        {
+                            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), s_a.finished()).await;
+                        }
+                        if this.prefetch_seq.load(Ordering::Acquire) != seq
+                            || this.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
+                            || this.is_spotify_remote()
+                            || this.audio.status.bit_perfect()
+                        {
+                            return;
+                        }
+                        let lyrics_a = this.cached_lyrics(&a_id);
+                        let rms_a = this.audio.status.current_body_rms();
+                        let bpm_a = this.audio.status.bpm();
+                        let shared_b = shared.clone();
+                        let vid_b = vid.clone();
+                        let a_id_cl = a_id.clone();
+                        let refined = tokio::task::spawn_blocking(move || -> Option<(stream::TrackDecoder, crate::audio::NextMode, crate::transition::TransitionPlan)> {
+                            let mut cfg = smart_cfg;
+                            cfg.bpm_a = bpm_a;
+                            cfg.bpm_b = shared_b.tempo.get().copied().flatten();
+                            let dur_a = crate::transition::resolve_duration_secs(a_shared.as_deref(), current_track.as_ref())?;
+                            let dur_b = crate::transition::resolve_duration_secs(Some(&shared_b), meta.as_ref())?;
+                            let mut prof_a = crate::transition::analyze_track_with_opts(
+                                &a_id_cl,
+                                dur_a,
+                                lyrics_a.as_ref(),
+                                a_shared.as_ref(),
+                                cfg.battery_saver,
+                            );
+                            if let Some(r) = rms_a {
+                                prof_a.loudness = Some(r);
+                            }
+                            let prof_b = crate::transition::analyze_track_with_opts(
+                                &vid_b,
+                                dur_b,
+                                new_lyrics_b.as_ref(),
+                                Some(&shared_b),
+                                cfg.battery_saver,
+                            );
+                            let plan = crate::transition::plan_transition(&prof_a, &prof_b, &cfg);
+                            let low_end_clash = crate::transition::low_end_clash_detected(&prof_a, &prof_b, cfg.battery_saver);
+                            if plan.tipe == crate::transition::TransitionType::Fallback {
+                                return None;
+                            }
+                            let changed = match &initial_plan {
+                                Some(prev) => {
+                                    prev.tipe != plan.tipe
+                                        || (prev.durasi - plan.durasi).abs() > 0.20
+                                        || (prev.a_cut - plan.a_cut).abs() > 0.20
+                                        || (prev.b_start_offset - plan.b_start_offset).abs() > 0.10
+                                }
+                                None => true,
+                            };
+                            if !changed {
+                                return None;
+                            }
+                            let eff = map_plan_to_next_mode(&plan, mode, cfg.automix, low_end_clash);
+                            if eff == crate::audio::NextMode::Plain {
+                                return None;
+                            }
+                            let mut dec = stream::decoder_standby(shared_b).ok()?;
+                            if matches!(eff, crate::audio::NextMode::Smart(_)) && plan.b_start_offset > 0.02 {
+                                skip_decoder_samples(&mut dec, plan.b_start_offset);
+                            }
+                            Some((dec, eff, plan))
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+
+                        let Some((new_dec, new_mode, new_plan)) = refined else {
+                            return;
+                        };
+                        let pos_s = this.audio.status.position().as_secs_f32();
+                        let deadline = new_plan.a_trigger_pos.min(new_plan.a_cut - new_plan.durasi);
+                        if pos_s + 1.2 >= deadline
+                            || this.prefetch_seq.load(Ordering::Acquire) != seq
+                            || this.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
+                            || this.is_spotify_remote()
+                        {
+                            drop(new_dec);
+                            return;
+                        }
+                        log::info!(
+                            "transition plan refined ({} -> {}): type={:?}, D={:.2}s, b_offset={:.2}s, a_cut={:.2}s, gain_b={:.3}, cost={:.2}, runner_up={:?}, reason={}",
+                            a_id,
+                            vid,
+                            new_plan.tipe,
+                            new_plan.durasi,
+                            new_plan.b_start_offset,
+                            new_plan.a_cut,
+                            new_plan.gain_b,
+                            new_plan.chosen_cost,
+                            new_plan.runner_up.as_ref().map(|r| (r.tipe, r.durasi, r.total_cost)),
+                            new_plan.alasan
+                        );
+                        // Promote from standby if initial pass fell back under Automix.
+                        if let Some((_, old_s, old_d)) = this.standby.lock().unwrap().take() {
+                            drop(old_d);
+                            if !Arc::ptr_eq(&old_s, &shared) {
+                                old_s.cancel();
+                            }
+                        }
+                        *this.prepared_meta.lock().unwrap() = Some((vid.clone(), shared.clone(), song, info));
+                        this.audio.send(AudioCmd::PrepareNext {
+                            for_generation: generation,
+                            video_id: vid,
+                            decoder: new_dec,
+                            shared,
+                            mode: new_mode,
+                        });
+                    });
                 }
-                log::debug!("standby pre-decode ready for {vid_for_decode}");
             }
             Ok(Err(e)) => {
                 log::debug!("standby pre-decode skipped for {vid_for_decode}: {e:#}");
@@ -1987,6 +2551,42 @@ impl Backend {
             }
         }
         Ok(())
+    }
+
+    /// Synchronize backend state after the audio thread transitioned directly into a prepared track.
+    fn commit_transition(&self, generation: u64, video_id: String, listed: String, report: bool) {
+        let meta = self.prepared_meta.lock().unwrap().take();
+        if let Some((id, shared, song, info)) = meta
+            && id == video_id
+        {
+            if let Some(old) = self.current.lock().unwrap().replace((video_id.clone(), shared.clone()))
+                && !Arc::ptr_eq(&old.1, &shared)
+            {
+                // The outgoing track may still be fading out on its own Player; do not cancel it here.
+                let _ = old;
+            }
+            if let Some(song) = song {
+                let _ = self.tx.send(Resp::PlayingAs { generation, listed, song: Some(song) });
+                (self.wake)();
+            }
+            if let Some(info) = info {
+                let _ = self.tx.send(Resp::AudioInfo { generation, info });
+                (self.wake)();
+            }
+        }
+        if report && self.is_logged_in() && reports_plays() {
+            let this = self.clone();
+            let id = video_id.clone();
+            self.rt.spawn(async move {
+                match ytm::report_play(&this.api, &id).await {
+                    Ok(w) => {
+                        log::debug!("reported play of {id} (transitioned)");
+                        this.report_watchtime(&id, generation, w).await;
+                    }
+                    Err(e) => log::warn!("couldn't report play of {id}: {e:#}"),
+                }
+            });
+        }
     }
 
     /// Resolve and cache the YouTube stream URL for a lookahead track (`i + 2`) without
@@ -2022,7 +2622,178 @@ impl Backend {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_outro_analysis(
+        &self,
+        generation: u64,
+        seq: u64,
+        a_id: String,
+        a_shared: Option<Arc<stream::Shared>>,
+        current_track: Option<Track>,
+        lyrics_a: Option<LyricsSet>,
+        b_shared: Arc<stream::Shared>,
+    ) {
+        if self.audio.status.bit_perfect() || !self.audio.status.smart_outro() || b_shared.is_atmos() {
+            return;
+        }
+        let Some(a_shared) = a_shared else {
+            log::info!("smart_outro ({a_id}): decision=SKIP_GATE, reason=\"no active stream\", analyze_ms=0.0, peak_kib=0");
+            return;
+        };
+        if a_shared.is_atmos() {
+            log::info!("smart_outro ({a_id}): decision=SKIP_GATE, reason=\"atmos stream\", analyze_ms=0.0, peak_kib=0");
+            return;
+        }
+        let dur_a = crate::transition::resolve_duration_secs(Some(&a_shared), current_track.as_ref()).unwrap_or(0.0);
+        if dur_a < 30.0 {
+            log::info!("smart_outro ({a_id}): decision=SKIP_GATE, reason=\"duration {dur_a:.1}s < 30s\", analyze_ms=0.0, peak_kib=0");
+            return;
+        }
+        if !a_shared.is_complete() {
+            log::info!("smart_outro ({a_id}): decision=SKIP_GATE, reason=\"tail not complete in RAM\", analyze_ms=0.0, peak_kib=0");
+            return;
+        }
+        let Some(ref set) = lyrics_a else {
+            log::info!("smart_outro ({a_id}): decision=SKIP_GATE, reason=\"no lyrics\", analyze_ms=0.0, peak_kib=0");
+            return;
+        };
+        let Some(prof) = crate::transition::profile_from_lyrics(set, dur_a) else {
+            log::info!("smart_outro ({a_id}): decision=SKIP_GATE, reason=\"no synced lyrics\", analyze_ms=0.0, peak_kib=0");
+            return;
+        };
+        if (dur_a - prof.last_vocal_end) < 6.0 {
+            log::info!(
+                "smart_outro ({a_id}): decision=SKIP_GATE, reason=\"instrumental tail {:.1}s < 6s (lyrics)\", analyze_ms=0.0, peak_kib=0",
+                (dur_a - prof.last_vocal_end).max(0.0)
+            );
+            return;
+        }
+
+        let this = self.clone();
+        self.rt.spawn(async move {
+            let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let cancel_worker = cancel.clone();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let spawn_res = std::thread::Builder::new()
+                .name("outro-analyze".into())
+                .spawn(move || {
+                    #[cfg(windows)]
+                    unsafe {
+                        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+                        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                    }
+                    let out = crate::transition::analyze_outro_loop(
+                        &a_shared,
+                        dur_a,
+                        lyrics_a.as_ref(),
+                        &cancel_worker,
+                    );
+                    let _ = tx.send(out);
+                });
+            if let Err(e) = spawn_res {
+                log::warn!("smart_outro ({a_id}): decision=CROSSFADE, reason=\"thread spawn failed: {e}\", analyze_ms=0.0, peak_kib=0");
+                return;
+            }
+
+            let res = tokio::time::timeout(std::time::Duration::from_millis(1500), rx).await;
+            match res {
+                Ok(Ok(mut outcome)) => {
+                    let peak_kib = outcome.peak_bytes / 1024;
+                    let stale = this.prefetch_seq.load(Ordering::Acquire) != seq
+                        || this.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
+                        || !this.audio.status.smart_outro();
+                    if stale {
+                        outcome.loop_data.take();
+                        log::info!(
+                            "smart_outro ({a_id}): decision=CANCELLED, reason=\"stale generation\", analyze_ms={:.1}, peak_kib={peak_kib}",
+                            outcome.analyze_ms
+                        );
+                        return;
+                    }
+                    log::info!(
+                        "smart_outro ({a_id}): decision={}, reason=\"{}\", analyze_ms={:.1}, peak_kib={peak_kib}",
+                        outcome.decision,
+                        outcome.reason,
+                        outcome.analyze_ms
+                    );
+                    if let Some(loop_data) = outcome.loop_data {
+                        this.audio.send(AudioCmd::SetOutroLoop {
+                            for_generation: generation,
+                            loop_data,
+                        });
+                    }
+                }
+                Ok(Err(_)) => {
+                    log::info!("smart_outro ({a_id}): decision=CROSSFADE, reason=\"worker dropped\", analyze_ms=0.0, peak_kib=0");
+                }
+                Err(_) => {
+                    cancel.store(true, Ordering::Relaxed);
+                    log::info!("smart_outro ({a_id}): decision=TIMEOUT, reason=\"exceeded 1500 ms\", analyze_ms=1500.0, peak_kib=0");
+                }
+            }
+        });
+    }
+
+    fn cached_lyrics(&self, video_id: &str) -> Option<LyricsSet> {
+        if video_id.is_empty() {
+            return None;
+        }
+        self.recent_lyrics.lock().unwrap().get(video_id).cloned()
+    }
+
+    fn remember_lyrics(&self, t: &Track, set: &LyricsSet) {
+        if t.id.is_empty() || set.sources.is_empty() {
+            return;
+        }
+        {
+            let mut map = self.recent_lyrics.lock().unwrap();
+            if map.len() >= 16 && !map.contains_key(&t.id) {
+                if let Some(k) = map.keys().next().cloned() {
+                    map.remove(&k);
+                }
+            }
+            map.insert(t.id.clone(), set.clone());
+        }
+        let cur_shared = self
+            .current
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(id, _)| *id == t.id)
+            .map(|(_, s)| s.clone());
+        if let Some(dur) = crate::transition::resolve_duration_secs(cur_shared.as_deref(), Some(t)) {
+            let _ = crate::transition::analyze_track(&t.id, dur, Some(set), cur_shared.as_ref());
+        }
+    }
+
+    /// Fetch lyrics without waiting on `stream_duration` (safe for lookahead prefetch).
+    async fn lyrics_for_known(&self, t: &Track) -> LyricsSet {
+        if let Some(hit) = self.cached_lyrics(&t.id) {
+            return hit;
+        }
+        let artist = t.artist_line();
+        let query = lyrics::Query {
+            video_id: &t.id,
+            song: &t.title,
+            artist: &artist,
+            album: t.album.as_ref().map(|a| a.name.as_str()),
+            duration: t.duration,
+        };
+        let mut set = self.lyrics.fetch(&query).await.unwrap_or_else(|e| {
+            log::debug!("lyrics prefetch miss for {}: {e:#}", t.id);
+            LyricsSet::default()
+        });
+        if let Ok(fail) = std::env::var("YTM_LYRICS_FAIL") {
+            set.sources.retain(|l| !fail.split(',').any(|k| k.trim() == l.provider.key()));
+        }
+        self.remember_lyrics(t, &set);
+        set
+    }
+
     async fn lyrics_for(&self, t: &Track) -> LyricsSet {
+        if let Some(hit) = self.cached_lyrics(&t.id) {
+            return hit;
+        }
         let artist = t.artist_line();
         let query = lyrics::Query {
             video_id: &t.id,
@@ -2042,6 +2813,7 @@ impl Backend {
         if let Ok(fail) = std::env::var("YTM_LYRICS_FAIL") {
             set.sources.retain(|l| !fail.split(',').any(|k| k.trim() == l.provider.key()));
         }
+        self.remember_lyrics(t, &set);
         set
     }
 
@@ -2082,6 +2854,7 @@ impl Backend {
 
     async fn start_playback(&self, listed: &str, song_of: Option<&Track>, carried: Option<Track>, track: Option<&Track>, generation: u64, at: std::time::Duration, report: bool) -> anyhow::Result<()> {
         let t0 = std::time::Instant::now();
+        self.prefetch_seq.fetch_add(1, Ordering::AcqRel);
         // A music video plays as its song when one is found in time (or goes on as the
         // one it was). From here on, everything (prefetch, replay, history) goes by what
         // actually plays.
@@ -2097,6 +2870,7 @@ impl Backend {
         }
         let mut video_id = song.as_ref().map_or(listed, |s| s.id.as_str()).to_owned();
         let standby = self.standby.lock().unwrap().take();
+        let prepared_meta = self.prepared_meta.lock().unwrap().take();
         let prefetched = self.prefetched.lock().unwrap().take();
         // A reverted song must not replay its buffered hi-res copy: it re-resolves to YouTube.
         let reverted = self.reverted.lock().unwrap().contains(&video_id);
@@ -2120,6 +2894,9 @@ impl Backend {
             }
         };
         if let Some((shared, decoder)) = standby_hit {
+            if let Some((_, s, _, _)) = prepared_meta && !Arc::ptr_eq(&s, &shared) {
+                s.cancel();
+            }
             if let Some((_, s)) = prefetched {
                 s.cancel();
             }
@@ -2160,22 +2937,41 @@ impl Backend {
             }
             return Ok(());
         }
-        let ready = match prefetched {
-            Some((id, s)) if !reverted && id == video_id => {
+        let prepared_hit = match prepared_meta {
+            Some((id, s, _, _)) if !reverted && id == video_id => {
                 s.promote();
                 Some(s)
             }
-            // Replaying the current song keeps the next one's prefetch.
-            other if replay.is_some() => {
-                *self.prefetched.lock().unwrap() = other;
-                replay
-            }
-            // Playback went elsewhere: that prefetch is moot.
             other => {
-                if let Some((_, s)) = other {
+                if let Some((_, s, _, _)) = other {
                     s.cancel();
                 }
                 None
+            }
+        };
+        let ready = if let Some(s) = prepared_hit {
+            if let Some((_, old)) = prefetched {
+                old.cancel();
+            }
+            Some(s)
+        } else {
+            match prefetched {
+                Some((id, s)) if !reverted && id == video_id => {
+                    s.promote();
+                    Some(s)
+                }
+                // Replaying the current song keeps the next one's prefetch.
+                other if replay.is_some() => {
+                    *self.prefetched.lock().unwrap() = other;
+                    replay
+                }
+                // Playback went elsewhere: that prefetch is moot.
+                other => {
+                    if let Some((_, s)) = other {
+                        s.cancel();
+                    }
+                    None
+                }
             }
         };
         let shared = match ready {
@@ -2444,11 +3240,40 @@ impl Backend {
             return Ok(shared);
         }
         let reverted = self.reverted.lock().unwrap().contains(video_id);
+        let hires_list = if !reverted && track.is_some() { self.hires.read().unwrap().clone() } else { Vec::new() };
         let id_cache = video_id.to_owned();
         if let Some(shared) = tokio::task::spawn_blocking(move || crate::audio_cache::open(&id_cache)).await?
             && !(reverted && shared.is_lossless())
         {
-            log::debug!("audio cache hit for {video_id}");
+            if shared.is_lossless() || hires_list.is_empty() {
+                log::debug!("audio cache hit for {video_id}");
+                return Ok(shared);
+            }
+            // Cached entry is lossy YouTube audio while Hi-Res addons are configured:
+            // - Direct play: start cached audio at 0 ms AND upgrade to Hi-Res in background.
+            // - Prefetch (30 s ahead): try Hi-Res first so the song transitions in already Hi-Res.
+            if let Some(target_gen) = upgrade_gen {
+                let this_hires = self.clone();
+                let track_hires = track.unwrap().clone();
+                let hires_task = self.rt.spawn(async move { this_hires.from_hires(&hires_list, &track_hires).await });
+                self.spawn_hires_upgrade(target_gen, video_id.to_owned(), hires_task, track.unwrap().clone());
+                log::debug!("audio cache hit (lossy) for {video_id}; upgrading to hi-res in background");
+                return Ok(shared);
+            }
+            let wait = if prefetch { HIRES_PREFETCH_WAIT } else { HIRES_WAIT };
+            if let Ok(Some(s)) = tokio::time::timeout(wait, self.from_hires(&hires_list, track.unwrap())).await {
+                if let Some(info) = s.info.as_ref() {
+                    log::info!("{video_id}: {} audio from {} (upgraded over cached lossy)", info.badge(), info.source);
+                }
+                if let Some(data) = s.data {
+                    return Ok(Shared::from_bytes_with_format(data, s.duration_ms, s.loudness_db, s.format, s.info));
+                }
+                let sh = Shared::new(s.size, s.duration_ms, s.loudness_db, s.format.clone(), s.info.clone(), prefetch);
+                let refresher = Some(self.refresher(Source::HiRes, video_id, s.format.clone(), track.cloned()));
+                self.spawn_cached_download(video_id.to_owned(), s, sh.clone(), refresher);
+                return Ok(sh);
+            }
+            log::debug!("audio cache hit (lossy fallback) for {video_id}");
             return Ok(shared);
         }
         let (source, s) = self.resolve(video_id, false, track, true, upgrade_gen, prefetch).await?;
@@ -3091,7 +3916,45 @@ async fn enrich_artists(
     (genres, related)
 }
 
-fn is_spotify_id(id: &str) -> bool {
+pub(crate) fn classify_spotify_sync_error(err: &crate::spotify::SpotifyApiError) -> (bool, String) {
+    use crate::spotify::SpotifyApiError;
+    match err {
+        SpotifyApiError::NotAuthenticated => (
+            true,
+            "Spotify is not authorized. Sign in to Spotify in Settings to sync history.".into(),
+        ),
+        SpotifyApiError::Unauthorized => (
+            true,
+            "Spotify session expired. Re-sign in to Spotify in Settings to sync history.".into(),
+        ),
+        SpotifyApiError::Forbidden(_) => (
+            true,
+            "Spotify denied access (missing 'user-read-recently-played' scope). Re-authorize Spotify in Settings.".into(),
+        ),
+        SpotifyApiError::RateLimited { retry_after_secs } => (
+            false,
+            format!("Spotify rate-limited history sync. Try again in {retry_after_secs}s."),
+        ),
+        SpotifyApiError::Network(msg) => (
+            false,
+            format!("Network error while syncing Spotify history: {msg}"),
+        ),
+        SpotifyApiError::ServerError { status, .. } => (
+            false,
+            format!("Spotify server error (HTTP {status}) while syncing history."),
+        ),
+        SpotifyApiError::Decode(msg) => (
+            false,
+            format!("Invalid Spotify history response: {msg}"),
+        ),
+        SpotifyApiError::NotFound(msg) => (
+            false,
+            format!("Spotify history unavailable: {msg}"),
+        ),
+    }
+}
+
+pub fn is_spotify_id(id: &str) -> bool {
     let raw = id
         .strip_prefix("spotify:track:")
         .or_else(|| id.strip_prefix("spotify:album:"))
@@ -3263,5 +4126,49 @@ mod explore_tests {
             assert_eq!(profile.display_name.as_deref(), Some("Elang"));
             srv2.await.unwrap();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classify_spotify_sync_error;
+    use crate::spotify::SpotifyApiError;
+
+    #[test]
+    fn classify_spotify_sync_error_covers_all_variants() {
+        let (reauth, msg) = classify_spotify_sync_error(&SpotifyApiError::NotAuthenticated);
+        assert!(reauth);
+        assert!(msg.contains("not authorized") && msg.contains("Settings"));
+
+        let (reauth, msg) = classify_spotify_sync_error(&SpotifyApiError::Unauthorized);
+        assert!(reauth);
+        assert!(msg.contains("expired") && msg.contains("Settings"));
+
+        let (reauth, msg) = classify_spotify_sync_error(&SpotifyApiError::Forbidden("bad scope".into()));
+        assert!(reauth);
+        assert!(msg.contains("user-read-recently-played") && msg.contains("Settings"));
+
+        let (reauth, msg) = classify_spotify_sync_error(&SpotifyApiError::RateLimited { retry_after_secs: 42 });
+        assert!(!reauth);
+        assert!(msg.contains("42s"));
+
+        let (reauth, msg) = classify_spotify_sync_error(&SpotifyApiError::Network("timed out".into()));
+        assert!(!reauth);
+        assert!(msg.contains("timed out"));
+
+        let (reauth, msg) = classify_spotify_sync_error(&SpotifyApiError::ServerError {
+            status: 503,
+            message: "unavailable".into(),
+        });
+        assert!(!reauth);
+        assert!(msg.contains("503"));
+
+        let (reauth, msg) = classify_spotify_sync_error(&SpotifyApiError::Decode("unexpected EOF".into()));
+        assert!(!reauth);
+        assert!(msg.contains("unexpected EOF"));
+
+        let (reauth, msg) = classify_spotify_sync_error(&SpotifyApiError::NotFound("missing".into()));
+        assert!(!reauth);
+        assert!(msg.contains("missing"));
     }
 }

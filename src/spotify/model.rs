@@ -459,6 +459,19 @@ pub struct SavedTrackItem {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlayHistoryItem {
+    pub track: SpotifyTrack,
+    pub played_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RecentlyPlayedResponse {
+    pub items: Vec<PlayHistoryItem>,
+    #[serde(default)]
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedAlbumItem {
     pub added_at: String,
     pub album: SpotifyAlbumSimple,

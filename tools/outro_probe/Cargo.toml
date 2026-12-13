@@ -1,0 +1,12 @@
+[workspace]
+
+[package]
+name = "outro_probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+stratum-dsp = "=2.2.0"
+symphonia = { version = "=0.5.5", features = ["mp3", "aac", "isomp4", "flac", "alac", "wav", "vorbis", "mkv"] }
+rusty-opus = "=1.0.2"

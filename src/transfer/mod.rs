@@ -1247,7 +1247,7 @@ mod tests {
     }
 
     fn track(name: &str, artists: &[&str]) -> Track {
-        Track { name: name.into(), artists: artists.iter().map(|a| a.to_string()).collect(), local: false, art: None, duration: None }
+        Track { id: None, name: name.into(), artists: artists.iter().map(|a| a.to_string()).collect(), local: false, art: None, duration: None }
     }
 
     #[test]
@@ -1416,7 +1416,7 @@ mod live {
         for q in ["drake", "taylor swift", "the weeknd", "kendrick lamar", "billie eilish", "travis scott", "sza", "bad bunny", "doja cat", "post malone", "ariana grande", "frank ocean", "tyler the creator", "lana del rey", "j cole"] {
             for t in crate::ytm::search_songs(&api, q, false).await.unwrap_or_default() {
                 if tracks.len() < n && !tracks.iter().any(|x| x.name == t.title) {
-                    tracks.push(super::Track { name: t.title.clone(), artists: t.artists.iter().map(|a| a.name.clone()).collect(), local: false, art: None, duration: None });
+                    tracks.push(super::Track { id: None, name: t.title.clone(), artists: t.artists.iter().map(|a| a.name.clone()).collect(), local: false, art: None, duration: None });
                 }
             }
         }
@@ -1740,7 +1740,7 @@ mod live {
         ];
         let mut sure = 0;
         for (name, artists) in songs {
-            let t = super::Track { name: name.to_string(), artists: artists.iter().map(|a| a.to_string()).collect(), local: false, art: None, duration: None };
+            let t = super::Track { id: None, name: name.to_string(), artists: artists.iter().map(|a| a.to_string()).collect(), local: false, art: None, duration: None };
             let r = super::search_song(&api, &t).await.unwrap();
             println!("{name} -> {:?}", r.as_ref().map(|(h, s)| (h.title.clone(), h.artist_line(), *s)));
             sure += r.is_some_and(|(_, s)| s) as usize;

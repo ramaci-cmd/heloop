@@ -207,43 +207,111 @@ impl App {
         }
     }
 
+    fn record_history_entry(&mut self, rec: crate::local_data::ListeningRecord) {
+        self.local_data.history.push(rec.clone());
+        if self.local_data.history.len() > 10_000 {
+            let extra = self.local_data.history.len() - 10_000;
+            self.local_data.history.drain(..extra);
+        }
+        self.explore = None;
+        let store = self.local_store.clone();
+        self.backend.spawn(async move {
+            if let Err(e) = store.record_listen(rec) {
+                log::warn!("local listening record save failed: {e}");
+            }
+        });
+    }
+
+    pub(super) fn finish_local_listen(&mut self, generation: u64) {
+        if let Some(rec) = self.listen_tracker.finish_current(generation) {
+            self.record_history_entry(rec);
+        }
+    }
+
+    pub(super) fn flush_local_listen(&mut self) {
+        if let Some(rec) = self.listen_tracker.flush() {
+            self.record_history_entry(rec);
+        }
+    }
+
     pub(super) fn sync_local_listen(&mut self, now: f64) {
         let playing = self.playing() && !self.buffering;
         let spotify_remote = self.backend.is_spotify_remote();
-        let (generation, provider, track_id, duration) = match self.playing_track() {
+        let pos_secs = Some(self.audio.status.position().as_secs() as u32);
+        let after_transition = self
+            .last_auto_transition_at
+            .is_some_and(|at| at.elapsed() <= Duration::from_secs(12));
+        let (generation, provider, track_id, meta) = match self.playing_track() {
             Some(t) => (
                 self.generation,
                 super::track_provider(spotify_remote, &t.id),
                 t.id.clone(),
-                t.duration,
+                crate::local_data::TrackMeta {
+                    title: Some(t.title.clone()),
+                    artist: {
+                        let line = t.artist_line();
+                        (!line.is_empty()).then_some(line)
+                    },
+                    album: t.album.as_ref().map(|a| a.name.clone()),
+                    thumb_url: (super::track_provider(spotify_remote, &t.id) == "ytmusic" && t.id.len() == 11)
+                        .then(|| format!("https://i.ytimg.com/vi_webp/{}/mqdefault.webp", t.id))
+                        .or_else(|| crate::model::pick(&t.thumbs, 60).map(|u| crate::model::sized(u, 120))),
+                    duration_secs: t.duration.or_else(|| {
+                        self.audio
+                            .status
+                            .duration()
+                            .map(|d| d.as_secs() as u32)
+                            .filter(|&d| d > 0)
+                    }),
+                },
             ),
             None => {
                 if !self.listen_tracker.is_active() {
                     return;
                 }
-                (0, "", String::new(), None)
+                (0, "", String::new(), crate::local_data::TrackMeta::default())
             }
         };
         let now_unix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
-        if let Some(rec) = self
-            .listen_tracker
-            .tick(generation, provider, &track_id, playing, duration, now, now_unix)
-        {
-            self.local_data.history.push(rec.clone());
-            if self.local_data.history.len() > 10_000 {
-                let extra = self.local_data.history.len() - 10_000;
-                self.local_data.history.drain(..extra);
-            }
-            self.explore = None;
-            let store = self.local_store.clone();
-            self.backend.spawn(async move {
-                if let Err(e) = store.record_listen(rec) {
-                    log::warn!("local listening record save failed: {e}");
-                }
-            });
+        if let Some(rec) = self.listen_tracker.tick(
+            generation,
+            provider,
+            &track_id,
+            playing,
+            meta,
+            pos_secs,
+            after_transition,
+            now,
+            now_unix,
+        ) {
+            self.record_history_entry(rec);
+        }
+    }
+
+    pub(super) fn sync_remote_history(&mut self, now: f64) {
+        const PERIODIC_SECS: f64 = 20.0 * 60.0;
+        if !self.spotify_logged_in || self.spotify_sync.busy || self.spotify_sync.needs_reauth {
+            return;
+        }
+        if now - self.spotify_sync.last_at < PERIODIC_SECS {
+            return;
+        }
+        self.spotify_sync.begin_sync(now, false);
+        self.backend.request(crate::backend::Req::SyncSpotifyHistory);
+    }
+
+    pub(super) fn trigger_manual_remote_sync(&mut self, now: f64) {
+        self.history_meta_requested.clear();
+        self.history_meta_busy = false;
+        if self.spotify_logged_in && !self.spotify_sync.busy {
+            self.spotify_sync.begin_sync(now, true);
+            self.backend.request(crate::backend::Req::SyncSpotifyHistory);
+        }
+        if self.logged_in {
+            self.backend.request(crate::backend::Req::History);
         }
     }
 

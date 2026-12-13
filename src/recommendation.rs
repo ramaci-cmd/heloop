@@ -118,7 +118,7 @@ pub fn analyze_listening_with_signals(
     }
 
     let mut per_track: HashMap<(String, String), Vec<i64>> = HashMap::new();
-    for event in &data.history {
+    for event in crate::local_data::exact_history(&data.history) {
         if event.listened_seconds == 0
             || event.played_at_unix < 0
             || event.played_at_unix > now_unix
@@ -156,6 +156,13 @@ pub fn analyze_listening_with_signals(
                 }
             }
             profile.valid_events += 1;
+        }
+    }
+
+    // Down-rank tracks that the user repeatedly skips before finishing.
+    for (key, factor) in crate::local_data::track_skip_penalties(&data.history) {
+        if let Some(w) = profile.track_weights.get_mut(&key) {
+            *w = ((*w as f32) * factor).round().max(1.0) as u32;
         }
     }
 
@@ -482,30 +489,10 @@ mod tests {
         let mut data = LocalMusicData::default();
         data.favorites.insert("ytmusic:favorite".into());
         data.history = vec![
-            ListeningRecord {
-                provider: "ytmusic".into(),
-                track_id: "old".into(),
-                played_at_unix: 1_000,
-                listened_seconds: 30,
-            },
-            ListeningRecord {
-                provider: "ytmusic".into(),
-                track_id: "recent".into(),
-                played_at_unix: 900_000,
-                listened_seconds: 30,
-            },
-            ListeningRecord {
-                provider: "ytmusic".into(),
-                track_id: "future".into(),
-                played_at_unix: 2_000_000,
-                listened_seconds: 30,
-            },
-            ListeningRecord {
-                provider: "spotify".into(),
-                track_id: "recent".into(),
-                played_at_unix: 900_000,
-                listened_seconds: 30,
-            },
+            ListeningRecord::simple("ytmusic", "old", 1_000, 30, true),
+            ListeningRecord::simple("ytmusic", "recent", 900_000, 30, true),
+            ListeningRecord::simple("ytmusic", "future", 2_000_000, 30, true),
+            ListeningRecord::simple("spotify", "recent", 900_000, 30, true),
         ];
         let raw_tracks = [
             track("favorite", &[("Artist A", Some("artist-a"))], None),

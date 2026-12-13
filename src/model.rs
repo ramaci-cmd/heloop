@@ -24,6 +24,26 @@ impl Thumb {
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
         }
     }
+
+    pub fn from_history_url(url: String) -> Self {
+        let trimmed = url.trim();
+        let url = if trimmed.is_empty() {
+            String::new()
+        } else {
+            sized(trimmed, 120)
+        };
+        let clean = url.split('?').next().unwrap_or(&url);
+        let (width, height) = if clean.contains("i.ytimg.com/vi_webp/")
+            && (clean.ends_with("/hqdefault.webp") || clean.ends_with("/sddefault.webp"))
+        {
+            (480, 360)
+        } else if clean.contains("i.ytimg.com/vi_webp/") || clean.contains("i.ytimg.com/vi/") {
+            (320, 180)
+        } else {
+            (120, 120)
+        };
+        Self { url, width, height }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -80,7 +100,17 @@ pub fn sized(url: &str, px: u32) -> String {
         // often portrait) keeps that, or it comes back its own shape and is drawn
         // stretched into the square.
         let crop = square_crop(&url[i + 1..]);
-        return format!("{}=w{px}-h{px}{}-l90-rj", &url[..i], if crop { "-p" } else { "" });
+        let fmt = if px <= 160 { "l75-rw" } else { "l90-rj" };
+        return format!("{}=w{px}-h{px}{}-{fmt}", &url[..i], if crop { "-p" } else { "" });
+    }
+    if px <= 160
+        && let Some(rest) = url
+            .strip_prefix("https://i.ytimg.com/vi/")
+            .or_else(|| url.strip_prefix("http://i.ytimg.com/vi/"))
+        && let Some((id, _)) = rest.split_once('/')
+        && !id.is_empty()
+    {
+        return format!("https://i.ytimg.com/vi_webp/{id}/mqdefault.webp");
     }
     url.to_owned()
 }
@@ -97,7 +127,7 @@ fn square_crop(opts: &str) -> bool {
 
 #[cfg(test)]
 mod sized_tests {
-    use super::sized;
+    use super::{Thumb, sized};
 
     #[test]
     fn square_crops_stay_cropped() {
@@ -107,6 +137,52 @@ mod sized_tests {
         // Album art doesn't ask, and a wide banner isn't squared.
         assert_eq!(sized("https://lh3.googleusercontent.com/x=w120-h120-l90-rj", 544), "https://lh3.googleusercontent.com/x=w544-h544-l90-rj");
         assert_eq!(sized("https://lh3.googleusercontent.com/x=w1440-h600-p-l90-rj", 544), "https://lh3.googleusercontent.com/x=w544-h544-l90-rj");
+    }
+
+    #[test]
+    fn sized_120_formats_webp_urls() {
+        let base = "https://yt3.ggpht.com/abc";
+        assert_eq!(sized(&format!("{base}=w544-h544-p-l90-rj"), 120), format!("{base}=w120-h120-p-l75-rw"));
+        assert_eq!(sized(&format!("{base}=s88-c-k-c0x00ffffff-no-rj"), 120), format!("{base}=w120-h120-p-l75-rw"));
+        assert_eq!(
+            sized("https://lh3.googleusercontent.com/x=w544-h544-l90-rj", 120),
+            "https://lh3.googleusercontent.com/x=w120-h120-l75-rw"
+        );
+        assert_eq!(
+            sized("https://i.ytimg.com/vi/cIXvbbhSFiA/hqdefault.jpg", 120),
+            "https://i.ytimg.com/vi_webp/cIXvbbhSFiA/mqdefault.webp"
+        );
+        assert_eq!(
+            sized("http://i.ytimg.com/vi/cIXvbbhSFiA/maxresdefault.jpg", 120),
+            "https://i.ytimg.com/vi_webp/cIXvbbhSFiA/mqdefault.webp"
+        );
+    }
+
+    #[test]
+    fn history_thumb_dimensions_and_square_uv() {
+        let thumb_16_9 = Thumb {
+            url: "https://i.ytimg.com/vi_webp/cIXvbbhSFiA/mqdefault.webp".into(),
+            width: 320,
+            height: 180,
+        };
+        assert_eq!(
+            thumb_16_9.square_uv(),
+            egui::Rect::from_min_max(egui::pos2(0.21875, 0.0), egui::pos2(0.78125, 1.0))
+        );
+
+        let from_vi = Thumb::from_history_url("https://i.ytimg.com/vi/cIXvbbhSFiA/hqdefault.jpg".into());
+        assert_eq!(from_vi.url, "https://i.ytimg.com/vi_webp/cIXvbbhSFiA/mqdefault.webp");
+        assert_eq!((from_vi.width, from_vi.height), (320, 180));
+
+        let from_hq_webp = Thumb::from_history_url("https://i.ytimg.com/vi_webp/cIXvbbhSFiA/hqdefault.webp".into());
+        assert_eq!((from_hq_webp.width, from_hq_webp.height), (480, 360));
+
+        let from_sd_webp = Thumb::from_history_url("https://i.ytimg.com/vi_webp/cIXvbbhSFiA/sddefault.webp".into());
+        assert_eq!((from_sd_webp.width, from_sd_webp.height), (480, 360));
+
+        let from_cdn = Thumb::from_history_url("https://lh3.googleusercontent.com/x=w544-h544-l90-rj".into());
+        assert_eq!(from_cdn.url, "https://lh3.googleusercontent.com/x=w120-h120-l75-rw");
+        assert_eq!((from_cdn.width, from_cdn.height), (120, 120));
     }
 }
 

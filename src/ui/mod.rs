@@ -15,12 +15,14 @@ mod karaoke;
 mod lists;
 mod lyric_prefs;
 mod mini;
+mod motion;
 mod notes;
 mod nowplaying;
 mod pages;
 mod playback;
 mod queue;
 mod responses;
+mod settings;
 mod shell;
 mod titlebar;
 pub use titlebar::{custom as custom_titlebar, set_hwnd as set_titlebar_hwnd};
@@ -79,6 +81,21 @@ pub enum LibTab {
     Uploads,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum HistoryFilter {
+    #[default]
+    All,
+    Full,
+    Partial,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum HistorySource {
+    #[default]
+    Local,
+    Account,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum NpTab {
     Lyrics,
@@ -100,6 +117,8 @@ pub enum Action {
     QueueJump(usize),
     QueueRemove(usize),
     QueueMove(usize, usize),
+    /// Quick toggle for seamless crossfade from song/player overflow menus.
+    ToggleCrossfade,
     /// Open up next (the player's) or the queue drawer (the bar's).
     ViewQueue,
     Seek(f32),
@@ -128,6 +147,8 @@ pub enum Action {
     RevertQuality,
     /// Clear a quality revert and replay, asking hi-res sources again.
     UpgradeQuality,
+    /// Play a track starting at a specific position in seconds (e.g. resume from history).
+    PlayAt(Track, u32),
     /// A song chosen on the search page as the Spotify transfer's match.
     TransferPick(Track),
 }
@@ -255,6 +276,83 @@ impl Selection {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SpotifySyncState {
+    pub(crate) last_at: f64,
+    pub(crate) possible_gap: bool,
+    pub(crate) needs_reauth: bool,
+    pub(crate) busy: bool,
+    pub(crate) manual: bool,
+    pub(crate) error: Option<String>,
+}
+
+impl Default for SpotifySyncState {
+    fn default() -> Self {
+        Self {
+            last_at: f64::NEG_INFINITY,
+            possible_gap: false,
+            needs_reauth: false,
+            busy: false,
+            manual: false,
+            error: None,
+        }
+    }
+}
+
+impl SpotifySyncState {
+    pub(crate) fn begin_sync(&mut self, now: f64, manual: bool) {
+        self.error = None;
+        self.busy = true;
+        self.manual = manual;
+        self.last_at = now;
+    }
+
+    pub(crate) fn apply_result(&mut self, needs_reauth: bool, error: Option<String>) -> bool {
+        self.busy = false;
+        self.needs_reauth = needs_reauth;
+        self.error = error;
+        std::mem::take(&mut self.manual)
+    }
+
+    pub(crate) fn clear_busy_on_error(&mut self, msg: &str) {
+        if self.busy {
+            self.busy = false;
+            self.manual = false;
+            self.error = Some(msg.to_owned());
+        }
+    }
+
+    pub(crate) fn reset_on_auth_change(&mut self) {
+        self.busy = false;
+        self.needs_reauth = false;
+        self.error = None;
+        self.manual = false;
+        self.possible_gap = false;
+    }
+}
+
+pub(super) fn collect_missing_history_meta(
+    history: &[crate::local_data::ListeningRecord],
+    requested: &mut HashSet<String>,
+) -> Vec<String> {
+    let mut missing = Vec::new();
+    for rec in history.iter().rev() {
+        if rec.provider == "ytmusic"
+            && crate::local_data::is_yt_video_id(&rec.track_id)
+            && (rec.title.as_deref().is_none_or(|t| t.trim().is_empty() || t.trim() == rec.track_id)
+                || rec.artist.as_deref().is_none_or(|a| a.trim().is_empty())
+                || rec.thumb_url.as_deref().is_none_or(crate::local_data::is_legacy_thumb_url))
+            && requested.insert(rec.track_id.clone())
+        {
+            missing.push(rec.track_id.clone());
+            if missing.len() >= 20 {
+                break;
+            }
+        }
+    }
+    missing
+}
+
 pub struct HomeState {
     pub chips: Vec<Chip>,
     pub shelves: Vec<Shelf>,
@@ -349,6 +447,15 @@ pub struct App {
     local_store: crate::local_data::LocalMusicStore,
     local_data: crate::local_data::LocalMusicData,
     listen_tracker: crate::local_data::ListenTracker,
+    history_filter: HistoryFilter,
+    history_source: HistorySource,
+    history_scope: crate::local_data::HistoryScope,
+    history_month: Option<(i32, u8)>,
+    history_insights_open: bool,
+    history_offset_secs: i64,
+    pub(crate) spotify_sync: SpotifySyncState,
+    history_meta_requested: HashSet<String>,
+    pub(crate) history_meta_busy: bool,
     /// Real artist genres & related artists fetched from Spotify / iTunes / Deezer public APIs.
     artist_genres: HashMap<String, Vec<String>>,
     related_artists: HashMap<String, Vec<String>>,
@@ -491,7 +598,6 @@ pub struct App {
     /// Settings › Playback: the listener's hi-res addon links, in the order given.
     hires_sources: Vec<String>,
     spotify_client_id: String,
-    show_spotify_client_id: bool,
     /// The "+ Add a source" row is open.
     hires_adding: bool,
     /// What's typed in that row, before it's added.
@@ -532,6 +638,26 @@ pub struct App {
     /// DJ-style handoff: the next song eases in under the last one (see `audio::Ramp`).
     automix: bool,
     crossfade_secs: u32,
+    /// Analyze vocal boundaries before blending under Crossfade or Automix.
+    smart_transition: bool,
+    /// Extend instrumental outros by looping 4 or 8 beats during transitions (default off).
+    smart_outro: bool,
+    /// Maximum overlap duration (Dmax, in seconds) for smart transitions.
+    smart_d_max: u32,
+    /// L6 transition intensity preference (Gentle / Normal / Bold).
+    transition_intensity: crate::transition::TransitionIntensity,
+    /// L6 local-only feedback adjusting transition aggressiveness from skip/seek behavior.
+    transition_feedback: crate::transition::TransitionFeedback,
+    last_auto_transition_at: Option<std::time::Instant>,
+    transition_feedback_recorded: bool,
+    /// Last local smart-transition benchmark summary shown in Advanced settings.
+    transition_bench_summary: Option<String>,
+    /// Persistent row Y-position caches for smooth reorder animations (0 alloc steady state).
+    sidebar_row_y: HashMap<String, (f32, u64)>,
+    queue_row_y: HashMap<String, (f32, u64)>,
+    lyric_row_y: HashMap<String, (f32, u64)>,
+    queue_removing: Option<(usize, f64)>,
+    ui_frame_seq: u64,
     /// The next song starts because this one is ending: crossfade into it.
     handoff: bool,
     /// The handoff just begun, for the play that starts the next song to pick up.
@@ -650,6 +776,7 @@ pub struct App {
     hidden_playlists: HashSet<String>,
     /// The collection page whose inline search is open, and what's typed in it.
     coll_search: Option<(String, String)>,
+    settings: settings::State,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
     share_pending: Option<String>,
@@ -668,6 +795,8 @@ pub(super) struct MixFrom {
     /// Its length and the handoff's length, in seconds.
     pub(super) total: f32,
     pub(super) mix: f32,
+    /// Fraction of `mix` where the incoming song becomes dominant (0.50 equal-power, 0.65 Automix).
+    pub(super) switch_at: f32,
     /// The audio thread has taken the handoff: the position reads the next song's again.
     pub(super) started: bool,
     /// The player has handed the screen to the next song. The mix keeps running after
@@ -708,7 +837,6 @@ impl App {
         let hires_sources: Vec<String> = hires_source.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
         backend.set_hires_source(&hires_sources.join("\n"));
         let spotify_client_id = get("spotify_client_id").unwrap_or_default();
-        let show_spotify_client_id = !spotify_client_id.trim().is_empty();
         backend.set_spotify_client_id(&spotify_client_id);
         let prefer_atmos = get("prefer_atmos").is_some_and(|v| v == "1");
         backend.set_prefer_atmos(prefer_atmos);
@@ -730,13 +858,19 @@ impl App {
             })
             .flatten();
         let local_store = crate::local_data::LocalMusicStore::new(backend.data_dir());
-        let local_data = match local_store.load() {
+        let local_data = match local_store.refresh_legacy_records() {
             Ok(data) => data,
             Err(e) => {
                 log::warn!("Failed to load local music data: {e}");
                 Default::default()
             }
         };
+        let mut history_meta_requested = HashSet::new();
+        let initial_meta_ids = collect_missing_history_meta(&local_data.history, &mut history_meta_requested);
+        let history_meta_busy = !initial_meta_ids.is_empty();
+        if history_meta_busy {
+            backend.request(Req::ResolveHistoryMeta(initial_meta_ids));
+        }
         let mut app = Self {
             backend,
             audio,
@@ -755,6 +889,15 @@ impl App {
             local_store,
             local_data,
             listen_tracker: Default::default(),
+            history_filter: HistoryFilter::default(),
+            history_source: HistorySource::default(),
+            history_scope: crate::local_data::HistoryScope::default(),
+            history_month: None,
+            history_insights_open: true,
+            history_offset_secs: crate::local_data::local_utc_offset_secs(),
+            spotify_sync: SpotifySyncState::default(),
+            history_meta_requested,
+            history_meta_busy,
             artist_genres: HashMap::new(),
             related_artists: HashMap::new(),
             enriched_artists: HashSet::new(),
@@ -843,6 +986,7 @@ impl App {
             playlist_order: get("playlist_order").map(|v| v.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             hidden_playlists: get("hidden_playlists").map(|v| v.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()).unwrap_or_default(),
             coll_search: None,
+            settings: settings::State::default(),
             update_checked: None,
             update_announced: false,
             notes_dialog: None,
@@ -883,7 +1027,6 @@ impl App {
             signature_waiting: Default::default(),
             hires_sources,
             spotify_client_id,
-            show_spotify_client_id,
             hires_adding: false,
             hires_draft: String::new(),
             hires_focus: false,
@@ -916,7 +1059,27 @@ impl App {
             handoff: false,
             pending_mix: None,
             mix_from: None,
-            crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
+            crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(0, CROSSFADE_MAX),
+            smart_transition: get("smart_transition").map_or(true, |v| v != "0"),
+            smart_outro: get("smart_outro").is_some_and(|v| v == "1"),
+            smart_d_max: get("smart_d_max")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(crate::transition::DEFAULT_D_MAX)
+                .clamp(crate::transition::MIN_D_MAX, crate::transition::MAX_D_MAX),
+            transition_intensity: get("transition_intensity")
+                .map(|v| crate::transition::TransitionIntensity::from_str(&v))
+                .unwrap_or_default(),
+            transition_feedback: get("transition_feedback")
+                .and_then(|v| crate::transition::TransitionFeedback::from_storage_str(&v))
+                .unwrap_or_default(),
+            last_auto_transition_at: None,
+            transition_feedback_recorded: false,
+            transition_bench_summary: None,
+            sidebar_row_y: HashMap::new(),
+            queue_row_y: HashMap::new(),
+            lyric_row_y: HashMap::new(),
+            queue_removing: None,
+            ui_frame_seq: 0,
             segments: None,
             segment_skipped: f64::NEG_INFINITY,
             bg_time: 0.0,
@@ -1099,7 +1262,9 @@ impl App {
                 None
             }
             Page::Artist(id) => Some(Req::Artist(id.clone())),
-            Page::Library(LibTab::History) if self.logged_in => Some(Req::History),
+            Page::Library(LibTab::History) if self.logged_in && self.history_source == HistorySource::Account => {
+                Some(Req::History)
+            }
             Page::Library(LibTab::Uploads) if self.logged_in => Some(Req::Uploads),
             Page::Library(LibTab::Songs) => {
                 if self.logged_in {
@@ -1116,7 +1281,9 @@ impl App {
             Page::New => self.explore.is_some(),
             Page::Album(id) | Page::Playlist(id) => self.opened(id).is_some(),
             Page::Artist(id) => self.artist.as_ref().is_some_and(|a| &a.id == id),
-            Page::Library(LibTab::History) => self.history.is_some(),
+            Page::Library(LibTab::History) => {
+                self.history_source == HistorySource::Local || self.history.is_some()
+            }
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(_) => self.library.is_some(),
@@ -1347,6 +1514,8 @@ impl eframe::App for App {
         self.tick_adaptive_perf(now);
         self.sync_look();
         self.pump(now);
+        let active_cf = if self.crossfade && !self.automix { self.crossfade_secs } else { 0 };
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("crossfade_active_secs"), active_cf));
         self.drive_prefetch();
         self.skip_segments(ctx, now);
         // System media controls and taskbar buttons follow the player however it changed.
@@ -1454,6 +1623,7 @@ impl eframe::App for App {
         self.sync_discord();
         self.sync_lastfm();
         self.sync_local_listen(now);
+        self.sync_remote_history(now);
         if self.backend.is_spotify_remote() && now - self.spotify_poll_at >= 2.5 {
             self.spotify_poll_at = now;
             self.backend.request(Req::SpotifyPollState);
@@ -1469,7 +1639,7 @@ impl eframe::App for App {
         if let Some((_, t)) = &mut self.toast {
             if *t < 0.0 {
                 *t = now;
-            } else if now - *t > 4.5 {
+            } else if now - *t > 4.0 {
                 self.toast = None;
             }
         }
@@ -1484,8 +1654,8 @@ impl eframe::App for App {
         let is_scrolling = (now - self.last_scroll) < 0.35 || self.wheel_pending.length() > 0.5;
         if self.bg_throttled {
             // Minimized, in tray, Android background, or switched to another app:
-            // drop to 1 FPS when hidden (4 FPS if unfocused desktop window) to save CPU/GPU.
-            let idle_dur = if !playing && !self.buffering {
+            // Battery Saver drops to 0.25 FPS (4s) when minimized (DESIGN.md 5.4).
+            let idle_dur = if (!playing && !self.buffering) || (self.window_hidden && eff_mode == PerfMode::Low) {
                 Duration::from_secs(4)
             } else if self.window_hidden {
                 Duration::from_millis(1000)
@@ -1494,11 +1664,15 @@ impl eframe::App for App {
             };
             ctx.request_repaint_after(idle_dur);
         } else if is_scrolling || ctx.input(|i| i.pointer.is_decidedly_dragging() || i.smooth_scroll_delta != egui::Vec2::ZERO) {
-            ctx.request_repaint();
+            if eff_mode == PerfMode::Low {
+                ctx.request_repaint_after(Duration::from_millis(66));
+            } else {
+                ctx.request_repaint();
+            }
         } else if self.window_hidden {
             // In the tray, minimized, or Android background: nothing to draw, only player bookkeeping.
             let idle_dur = match eff_mode {
-                PerfMode::Low => if playing { Duration::from_millis(1000) } else { Duration::from_secs(4) },
+                PerfMode::Low => Duration::from_secs(4),
                 _ => if playing || self.buffering { Duration::from_millis(500) } else { Duration::from_secs(4) },
             };
             ctx.request_repaint_after(idle_dur);
@@ -1543,7 +1717,19 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.ui_frame_seq = self.ui_frame_seq.wrapping_add(1);
         theme::set_reduced_motion(&ctx, self.reduced_motion || self.bg_throttled);
+        let eff_perf = self.effective_perf_mode();
+        motion::set_low_power(eff_perf == PerfMode::Low);
+        motion::set_frame_interval_ms(if self.window_hidden && eff_perf == PerfMode::Low {
+            4000
+        } else {
+            match eff_perf {
+                PerfMode::Low => 66,
+                PerfMode::Medium | PerfMode::Adaptive => 33,
+                PerfMode::High => 0,
+            }
+        });
         if self.bg_throttled && self.window_hidden {
             return;
         }
@@ -1843,6 +2029,11 @@ impl eframe::App for App {
         storage.set_string("crossfade", b(self.crossfade));
         storage.set_string("automix", b(self.automix));
         storage.set_string("crossfade_secs", self.crossfade_secs.to_string());
+        storage.set_string("smart_transition", b(self.smart_transition));
+        storage.set_string("smart_outro", b(self.smart_outro));
+        storage.set_string("smart_d_max", self.smart_d_max.to_string());
+        storage.set_string("transition_intensity", self.transition_intensity.as_str().to_owned());
+        storage.set_string("transition_feedback", self.transition_feedback.to_storage_str());
         storage.set_string("show_roman", b(self.show_roman));
         storage.set_string("show_trans", b(self.show_trans));
         // Background test runs mustn't change the listener's sources or per-song picks.

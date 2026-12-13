@@ -13,10 +13,9 @@ use crate::model::Track;
 use super::queue::QueueFill;
 use super::{App, MixFrom, PlayingAs, Repeat, Session, jam, lyric_prefs};
 
-/// Where in the blend the two songs trade places: the outgoing one holds its level for
-/// the first 30% (see `audio::mix_handoff`) and the curves are mirrors, so the next song
-/// becomes the louder of the two at 65% of the mix. That's when the player follows it.
-const MIX_SWITCH: f32 = 0.65;
+/// Default Automix swap point: the outgoing song holds its level for the first 30%
+/// (see `audio::mix_handoff`) and the incoming song becomes louder at 65% of the mix.
+pub(super) const MIX_SWITCH: f32 = 0.65;
 
 impl App {
     pub fn current(&self) -> Option<&Track> {
@@ -113,7 +112,7 @@ impl App {
             h.started = true;
             h.mix = duration;
         }
-        let switch = h.started && !h.released && pos >= h.mix * MIX_SWITCH;
+        let switch = h.started && !h.released && pos >= h.mix * h.switch_at;
         if switch {
             h.released = true;
         }
@@ -306,6 +305,9 @@ impl App {
         self.queue.started();
         self.resume_at = None;
         self.resume_counts = false;
+        if at.is_zero() {
+            self.flush_local_listen();
+        }
         self.generation += 1;
         self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
         self.audio_info = None;
@@ -313,12 +315,20 @@ impl App {
         self.audio.status.duration_ms.store(shown.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
         // A song running into the next crossfades (so does Next, when that's switched
         // on); going back or picking a song cuts over.
-        self.audio.send(if self.handoff && at.is_zero() { AudioCmd::Handoff } else { AudioCmd::Stop });
+        let stop_cmd = if self.handoff && at.is_zero() {
+            AudioCmd::Handoff
+        } else if at.is_zero() && self.smart_transition_active() {
+            AudioCmd::ManualSkip
+        } else {
+            AudioCmd::Stop
+        };
+        self.audio.send(stop_cmd);
         self.buffering = true;
         self.seek_drag = None;
         self.play_started_at = Some(std::time::Instant::now());
         self.prefetched_for = None;
         self.warmed_for = None;
+        self.sync_ending_handoff();
         // A carried song version goes with its music video, which plays if the song won't.
         let song_of = if carried.is_none() && at.is_zero() { self.song_of(&track) } else { None };
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
@@ -365,19 +375,96 @@ impl App {
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
     /// coming in goes first.
     pub(super) fn top_up(&mut self) {
-        if self.autoplay && !self.radio_pending && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end()
+        if self.autoplay
+            && !self.radio_pending
+            && !self.jam.guest()
+            && !self.backend.is_spotify_remote()
+            && self.queue.fill.is_none()
+            && self.queue.at_end()
             && let Some(t) = self.current().cloned()
-            && super::track_provider(self.backend.is_spotify_remote(), &t.id) != "spotify"
         {
             self.radio_pending = true;
-            self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id });
+            let song_of = if crate::backend::is_spotify_id(&t.id) {
+                Some(t.clone())
+            } else {
+                self.song_of(&t)
+            };
+            self.backend.request(Req::Radio { song_of, seed: t.id });
         }
     }
 
-    pub(crate) fn set_crossfade(&self) {
+    pub(super) fn smart_transition_active(&self) -> bool {
+        self.smart_transition
+            && !self.bit_perfect
+            && (self.automix || (self.crossfade && self.crossfade_secs > 0))
+    }
+
+    pub(crate) fn set_crossfade(&mut self) {
         // Automix is a crossfade with its own shape, so it needs the length too.
         self.audio.set_automix(self.automix);
         self.audio.set_crossfade(if self.crossfade || self.automix { self.crossfade_secs } else { 0 });
+        self.audio.set_smart_transition(self.smart_transition_active());
+        self.audio.set_smart_outro(
+            self.smart_outro && !self.bit_perfect && (self.automix || (self.crossfade && self.crossfade_secs > 0)),
+        );
+        self.sync_ending_handoff();
+        self.prefetch_next();
+    }
+
+    pub(crate) fn toggle_crossfade(&mut self) {
+        if self.crossfade && !self.automix && self.crossfade_secs > 0 {
+            self.crossfade = false;
+            self.toast("Crossfade off");
+        } else {
+            self.automix = false;
+            self.crossfade = true;
+            if self.crossfade_secs == 0 {
+                self.crossfade_secs = 5;
+            }
+            self.toast(format!("Crossfade on ({}s)", self.crossfade_secs));
+        }
+        self.set_crossfade();
+    }
+
+    /// True when `cur` and `next` are consecutive tracks from the same album (should play gapless).
+    fn is_consecutive_album(&self, cur: &Track, next: &Track) -> bool {
+        if cur.id == next.id {
+            return false;
+        }
+        let same_album = match (&cur.album, &next.album) {
+            (Some(a), Some(b)) => match (&a.id, &b.id) {
+                (Some(id1), Some(id2)) => id1 == id2,
+                _ => !a.name.is_empty() && a.name.eq_ignore_ascii_case(&b.name),
+            },
+            _ => false,
+        };
+        if !same_album {
+            return false;
+        }
+        if let (Some(n1), Some(n2)) = (cur.track_nr, next.track_nr) {
+            return n2 == n1.saturating_add(1);
+        }
+        matches!(self.queue_source, Some(crate::model::Target::Album(_)))
+            && self.queue.fill.as_ref().is_none_or(|f| !f.shuffled)
+    }
+
+    /// Transition mode to prepare for the upcoming track `next`.
+    fn next_transition_mode(&self, next: &Track) -> crate::audio::NextMode {
+        use crate::audio::NextMode;
+        if self.bit_perfect
+            || self.backend.is_spotify_remote()
+            || self.jam.guest()
+            || self.queue.repeat == Repeat::One
+        {
+            return NextMode::Plain;
+        }
+        if self.current().is_some_and(|cur| self.is_consecutive_album(cur, next)) {
+            return NextMode::Gapless;
+        }
+        if !self.automix && self.crossfade && self.crossfade_secs > 0 {
+            return NextMode::Crossfade;
+        }
+        NextMode::Plain
     }
 
     /// Ask SponsorBlock about the playing song, when that's switched on.
@@ -429,22 +516,53 @@ impl App {
         }
     }
 
-    /// Re-evaluate upcoming prefetch & lookahead URL warm-up (called when queue changes).
+    /// Sync whether `AudioEvent::Ending` fallback is allowed for the upcoming track pair.
+    /// Disabled when Off, Bit-Perfect, Spotify Connect, jam guest, Repeat::One, no next track,
+    /// or consecutive album tracks (which stay gapless).
+    fn sync_ending_handoff(&self) {
+        let allow = !self.bit_perfect
+            && !self.backend.is_spotify_remote()
+            && !self.jam.guest()
+            && self.queue.repeat != Repeat::One
+            && (self.automix || (self.crossfade && self.crossfade_secs > 0))
+            && self.queue.lookahead(1).is_some_and(|next| {
+                !self.current().is_some_and(|cur| self.is_consecutive_album(cur, next))
+            });
+        self.audio.set_allow_ending_handoff(allow);
+    }
+
+    /// Re-evaluate upcoming prefetch & lookahead URL warm-up (called when queue or crossfade changes).
     pub(super) fn prefetch_next(&mut self) {
         self.prefetched_for = None;
         self.warmed_for = None;
+        self.sync_ending_handoff();
+        self.backend.request(Req::CancelPrefetch);
         self.drive_prefetch();
     }
 
     /// Drive time-gated read-ahead prefetching and `i + 2` lookahead URL warm-up:
     /// - Wait 8 s after playback starts so the active stream finishes buffering first.
-    /// - When Hi-Res addons are active, hold next-track lookup until the final 25 s
-    ///   (`DirectSourceGate`) so fast skips don't waste addon lookups or bandwidth.
+    /// - Resolve and buffer the next track ~30 s before the transition point (including Hi-Res
+    ///   lookups) so crossfade / gapless enters ready from RAM without waiting.
     /// - Skipped entirely when remote Spotify Connect playback is active.
     pub(super) fn drive_prefetch(&mut self) {
         const PREFETCH_DELAY: Duration = Duration::from_secs(8);
-        const DIRECT_WINDOW: Duration = Duration::from_secs(25);
+        const DIRECT_WINDOW: Duration = Duration::from_secs(30);
         const UNKNOWN_DUR_WAIT: Duration = Duration::from_secs(15);
+
+        self.audio.set_smart_transition(self.smart_transition_active());
+        self.sync_ending_handoff();
+
+        // Drop any stale prepared next track if Repeat::One was toggled or the next queue item vanished.
+        let upcoming_id = self.queue.lookahead(1).map(|t| t.id.as_str());
+        if self
+            .prefetched_for
+            .as_ref()
+            .is_some_and(|(prep_gen, prep_id)| *prep_gen == self.generation && upcoming_id != Some(prep_id.as_str()))
+        {
+            self.prefetched_for = None;
+            self.backend.request(Req::CancelPrefetch);
+        }
 
         if self.jam.guest()
             || self.buffering
@@ -460,7 +578,7 @@ impl App {
             self.playing_track().and_then(|t| t.duration.map(|d| Duration::from_secs(d as u64)))
         });
         let pos = self.audio.status.position();
-        let mix_secs = if self.bit_perfect {
+        let base_mix = if self.bit_perfect {
             0.0
         } else if self.automix {
             self.audio.status.mix_secs(dur)
@@ -469,23 +587,65 @@ impl App {
         } else {
             0.0
         };
+        let mix_secs = if self.smart_transition_active() {
+            base_mix.max(self.smart_d_max as f32 + crate::transition::T_CAP_SECS)
+        } else {
+            base_mix
+        };
         let remaining = dur.map(|d| d.saturating_sub(Duration::from_secs_f32(mix_secs)).saturating_sub(pos));
         let delay_ok = elapsed >= PREFETCH_DELAY || remaining.is_some_and(|r| r <= DIRECT_WINDOW);
         if !delay_ok {
             return;
         }
 
-        if let Some(t) = self.queue.lookahead(1).cloned()
-            && super::track_provider(false, &t.id) != "spotify"
+        if !self.transition_feedback_recorded
+            && let Some(at) = self.last_auto_transition_at
+            && at.elapsed() >= Duration::from_secs(15)
         {
+            self.transition_feedback_recorded = true;
+            self.transition_feedback.record_stable();
+        }
+
+        if let Some(t) = self.queue.lookahead(1).cloned() {
             let direct_gate_open = if self.hires_sources.is_empty() {
                 true
             } else {
                 remaining.map_or_else(|| elapsed >= UNKNOWN_DUR_WAIT, |r| r <= DIRECT_WINDOW)
             };
             if direct_gate_open && self.prefetched_for.as_ref() != Some(&(self.generation, t.id.clone())) {
+                let mode = self.next_transition_mode(&t);
+                let consecutive_album = self.current().is_some_and(|cur| self.is_consecutive_album(cur, &t));
+                let playlist_mood_context = matches!(self.queue_source, Some(crate::model::Target::Playlist(_)));
+                let smart = self.smart_transition_active().then(|| crate::transition::TransitionSettings {
+                    smart_enabled: true,
+                    d_max: self.smart_d_max as f32,
+                    consecutive_album,
+                    automix: self.automix,
+                    bpm_a: self.audio.status.bpm(),
+                    bpm_b: None,
+                    battery_saver: self.effective_perf_mode() == super::PerfMode::Low,
+                    intensity: self.transition_intensity,
+                    playlist_mood_context,
+                    feedback_scale: self.transition_feedback.aggressiveness_scale(),
+                });
+                let current_track = self.playing_track().cloned();
+                let smart_outro = self.smart_outro
+                    && !self.bit_perfect
+                    && (self.automix || (self.crossfade && self.crossfade_secs > 0))
+                    && self.queue.repeat != Repeat::One
+                    && !consecutive_album
+                    && self.effective_perf_mode() != super::PerfMode::Low
+                    && !self.bg_throttled;
                 self.prefetched_for = Some((self.generation, t.id.clone()));
-                self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(&t), track: Some(t) });
+                self.backend.request(Req::Prefetch {
+                    video_id: t.id.clone(),
+                    song_of: self.song_of(&t),
+                    track: Some(t),
+                    current_track,
+                    mode,
+                    smart,
+                    smart_outro,
+                });
             }
         }
 
@@ -500,10 +660,23 @@ impl App {
         }
     }
 
+    fn note_manual_transition_interrupt(&mut self) {
+        if !self.transition_feedback_recorded
+            && (self.mix_hold().is_some()
+                || self
+                    .last_auto_transition_at
+                    .is_some_and(|at| at.elapsed() <= Duration::from_secs(8)))
+        {
+            self.transition_feedback_recorded = true;
+            self.transition_feedback.record_skip_or_seek();
+        }
+    }
+
     pub(super) fn next(&mut self) {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Skip);
         }
+        self.note_manual_transition_interrupt();
         if !self.queue.advance() {
             return;
         }
@@ -514,7 +687,9 @@ impl App {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Prev);
         }
+        self.note_manual_transition_interrupt();
         if self.audio.status.position() > Duration::from_secs(3) {
+            self.flush_local_listen();
             self.seek_to(Duration::ZERO);
             return;
         }
@@ -524,6 +699,11 @@ impl App {
     }
 
     pub(super) fn seek_to(&mut self, at: Duration) {
+        self.note_manual_transition_interrupt();
+        if self.mix_hold().is_some() {
+            self.mix_from = None;
+            self.release_mix();
+        }
         let at = clamp_seek(at, self.audio.status.duration());
         if self.backend.is_spotify_remote() {
             self.backend.request(Req::SpotifySeek { position_ms: at.as_millis() as u64 });

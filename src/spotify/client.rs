@@ -307,6 +307,18 @@ impl SpotifyClient {
         self.get_json("/me/top/tracks", &[("limit", limit_str.as_str()), ("time_range", "medium_term")]).await
     }
 
+    pub fn has_recently_played_scope(&self) -> bool {
+        self.tokens
+            .as_ref()
+            .is_some_and(|t| t.scope.is_empty() || t.has_scope("user-read-recently-played"))
+    }
+
+    /// Always fetches up to 50 most recent plays without relying on `after` cursor alone;
+    /// deduplication is handled downstream in `LocalMusicStore::import_remote_records`.
+    pub async fn get_recently_played(&mut self) -> Result<RecentlyPlayedResponse, SpotifyApiError> {
+        self.get_json("/me/player/recently-played", &[("limit", "50")]).await
+    }
+
     pub async fn get_saved_tracks(&mut self, limit: u32, offset: u32) -> Result<Paging<SavedTrackItem>, SpotifyApiError> {
         let limit_str = limit.to_string();
         let offset_str = offset.to_string();

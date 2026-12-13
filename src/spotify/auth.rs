@@ -21,6 +21,7 @@ pub const SCOPES: &[&str] = &[
     "user-read-playback-state",
     "user-modify-playback-state",
     "user-read-currently-playing",
+    "user-read-recently-played",
     "user-library-read",
     "user-top-read",
     "user-library-modify",

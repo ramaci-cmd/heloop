@@ -185,7 +185,7 @@ mod shortcuts {
     /// How many shortcuts were changed or created.
     pub fn sync(v: &Variant, data_dir: &Path) -> anyhow::Result<usize> {
         let exe = std::env::current_exe()?;
-        let icon = if v.id == super::CLASSIC { exe.clone() } else { super::icon_file(v, data_dir)? };
+        let icon = super::icon_file(v, data_dir)?;
         // SAFETY: COM on this thread only, for the shell link objects below.
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         if hr.is_err() {

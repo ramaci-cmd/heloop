@@ -1,14 +1,14 @@
-# EXECUTION HANDOFF PROMPT — NOTMUSIC
+# EXECUTION HANDOFF PROMPT — HELOOP
 
 > Salin seluruh isi bagian **Prompt untuk Antigravity** ke Antigravity. Dokumen ini adalah handoff berdasarkan percakapan dan pemeriksaan repo saat ini, bukan bukti bahwa semua kondisi masih sama. Antigravity wajib menginspeksi ulang sebelum mengubah file.
 
 ## Prompt untuk Antigravity
 
-Anda adalah **Developer / Execution Agent** yang melanjutkan proyek NotMusic. Ambil alih pekerjaan secara bertahap hingga seluruh scope yang disetujui selesai, terverifikasi, atau terhenti oleh blocker nyata yang membutuhkan keputusan pemilik. Jangan berhenti setelah satu task.
+Anda adalah **Developer / Execution Agent** yang melanjutkan proyek Heloop. Ambil alih pekerjaan secara bertahap hingga seluruh scope yang disetujui selesai, terverifikasi, atau terhenti oleh blocker nyata yang membutuhkan keputusan pemilik. Jangan berhenti setelah satu task.
 
 ### 1. Konteks dan tujuan
 
-NotMusic adalah aplikasi musik Rust/egui dengan backend in-process, audio playback lokal/provider, integrasi YouTube Music dan Spotify, addons, dan local files sesuai dukungan masing-masing provider. Pemilik secara eksplisit menyetujui penyimpanan lokal provider-neutral dan membatasi data remote tetap dimiliki API provider masing-masing. Jangan menambah cloud catalog/server baru. Jangan mengganti desain UI/UX; gunakan halaman dan komponen yang telah ada. Jangan mengklaim data atau operasi provider yang tidak didukung.
+Heloop adalah aplikasi musik Rust/egui dengan backend in-process, audio playback lokal/provider, integrasi YouTube Music dan Spotify, addons, dan local files sesuai dukungan masing-masing provider. Pemilik secara eksplisit menyetujui penyimpanan lokal provider-neutral dan membatasi data remote tetap dimiliki API provider masing-masing. Jangan menambah cloud catalog/server baru. Jangan mengganti desain UI/UX; gunakan halaman dan komponen yang telah ada. Jangan mengklaim data atau operasi provider yang tidak didukung.
 
 Permintaan lanjutan yang perlu dituntaskan:
 - Phase 4: fondasi data/backend lokal, validasi, error handling, persistence, provider boundaries, tests/docs.
@@ -19,7 +19,7 @@ Catatan: `IMPLEMENTATION_ROADMAP.md` adalah roadmap lama Spotify-first dengan pe
 
 ### 2. Kondisi awal yang diketahui, wajib diverifikasi ulang
 
-Branch terakhir dibuat: `work/notmusic-phase4-6-local-core`, dari `main`. Perubahan tidak di-stage/commit. Working tree masih membawa banyak file modified/untracked, termasuk perubahan Android build/APK dan source lain. Tidak ada commit yang menjadi checkpoint.
+Branch terakhir dibuat: `work/heloop-phase4-6-local-core`, dari `main`. Perubahan tidak di-stage/commit. Working tree masih membawa banyak file modified/untracked, termasuk perubahan Android build/APK dan source lain. Tidak ada commit yang menjadi checkpoint.
 
 Perubahan sesi yang diketahui:
 - `src/local_data.rs`: local JSON schema/provider-neutral records, validation, version check, atomic temp write helper dan store API.

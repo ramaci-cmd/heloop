@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="150 145 725 725" width="1024" height="1024">
+  <defs>
+    <clipPath id="purple-face-clip">
+      <rect x="183" y="194" width="630" height="595" rx="134" ry="134" />
+    </clipPath>
+  </defs>
+
+  <!-- 2. KOTAK IKON UTAMA (Siluet Hitam 3D Menyatu + Permukaan Ungu) -->
+  <path fill="#09080d" d="
+    M 318 177
+    H 676
+    C 768 177 858 252 858 362
+    V 690
+    C 858 775 790 837 706 837
+    H 346
+    C 242 837 167 754 167 648
+    V 328
+    C 167 242 232 177 318 177
+    Z" />
+
+  <!-- Permukaan Kotak Ungu -->
+  <rect x="183" y="194" width="630" height="595" rx="134" ry="134" fill="#caa8ff" />
+
+  <!-- Highlight / Kilau Pojok Kiri Atas -->
+  <polygon points="180,190 452,190 180,395" fill="#e0c9ff" clip-path="url(#purple-face-clip)" />
+
+  <!-- 3. HURUF 'H' (Siluet Hitam 3D + Permukaan Putih Gading) -->
+  <path fill="#09080d" d="
+    M 291 365
+    Q 291 313 342 313
+    H 394
+    C 433 313 455 336 456 376
+    L 457 407
+    L 536 409
+    V 365
+    Q 536 313 587 313
+    H 636
+    C 678 313 704 342 704 385
+    V 652
+    Q 704 705 650 705
+    H 602
+    C 562 705 537 678 536 640
+    V 632
+    H 461
+    V 645
+    Q 461 705 406 705
+    H 356
+    C 314 705 291 675 291 635
+    Z" />
+
+  <!-- Permukaan Putih Gading Huruf H -->
+  <path fill="#faf8f5" d="
+    M 308 365
+    Q 308 331 342 331
+    H 391
+    Q 424 331 425 365
+    L 428 417
+    Q 428 423 434 423
+    L 548 426
+    Q 554 426 554 420
+    L 553 365
+    Q 553 331 587 331
+    H 635
+    Q 669 331 669 365
+    V 635
+    Q 669 668 635 668
+    H 588
+    Q 556 668 556 636
+    L 555 602
+    Q 555 596 549 596
+    L 434 595
+    Q 428 595 428 601
+    V 636
+    Q 428 668 395 668
+    H 342
+    Q 308 668 308 635
+    Z" />
+
+  <!-- 4. GELOMBANG SUARA (SOUNDWAVE) -->
+  <g fill="#09080d" stroke="#09080d" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="358" y="495" width="29" height="47" rx="14.5" />
+    <rect x="401" y="470" width="28" height="95" rx="14" />
+    <rect x="441" y="480" width="26" height="72" rx="13" />
+    <rect x="479" y="445" width="30" height="139" rx="15" />
+    <rect x="521" y="483" width="28" height="70" rx="14" />
+    <rect x="561" y="471" width="28" height="94" rx="14" />
+    <rect x="603" y="495" width="29" height="47" rx="14.5" />
+  </g>
+  <g fill="#d1f864">
+    <rect x="358" y="495" width="29" height="47" rx="14.5" />
+    <rect x="401" y="470" width="28" height="95" rx="14" />
+    <rect x="441" y="480" width="26" height="72" rx="13" />
+    <rect x="479" y="445" width="30" height="139" rx="15" />
+    <rect x="521" y="483" width="28" height="70" rx="14" />
+    <rect x="561" y="471" width="28" height="94" rx="14" />
+    <rect x="603" y="495" width="29" height="47" rx="14.5" />
+  </g>
+
+  <!-- 5. AKSEN SPARK/PETIK KANAN ATAS -->
+  <g fill="#09080d" stroke="#09080d" stroke-width="26" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M 680 251 L 701 261 L 679 300 L 667 294 Z" />
+    <path d="M 743 288 L 758 307 L 713 334 L 704 323 Z" />
+  </g>
+  <g fill="#d1f864" stroke="#d1f864" stroke-width="4" stroke-linejoin="round">
+    <path d="M 680 251 L 701 261 L 679 300 L 667 294 Z" />
+    <path d="M 743 288 L 758 307 L 713 334 L 704 323 Z" />
+  </g>
+</svg>

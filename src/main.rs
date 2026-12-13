@@ -37,6 +37,7 @@ mod spotify;
 mod stream;
 mod theme;
 mod transfer;
+mod transition;
 mod translate;
 mod tray;
 mod turnstile;
@@ -112,6 +113,12 @@ fn main() -> eframe::Result {
         show_requested = std::env::args_os().skip(1).any(|a| a == deeplink::SHOW_FLAG);
     }
     logging::init(&data_dir());
+    if let Some(n) = std::env::var("YTM_TRANSITION_BENCH").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+        transition::init_cache(&data_dir());
+        let summary = transition::run_local_benchmark(n, &data_dir(), &transition::TransitionSettings::default());
+        println!("{}", summary.summary_line());
+        return Ok(());
+    }
     if show_requested {
         log::info!("--show: no running copy to hand the window to; starting");
     }

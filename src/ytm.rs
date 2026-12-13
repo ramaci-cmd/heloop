@@ -148,6 +148,107 @@ pub async fn paired_song(api: &Api, video_id: &str) -> anyhow::Result<Option<Tra
     Ok(parse_paired_song(&v, video_id))
 }
 
+/// Signed-out metadata lookup for a single YouTube/YTM video ID (used to backfill ID-only history).
+pub async fn track_info(api: &Api, video_id: &str) -> anyhow::Result<Option<Track>> {
+    let body = json!({"videoId": video_id, "isAudioOnly": true});
+    let next_res = api.call("next", body, false).await;
+    if let Ok(ref v) = next_res {
+        let panel = &v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"][0]
+            ["tabRenderer"]["content"]["musicQueueRenderer"]["content"]["playlistPanelRenderer"];
+        for item in arr(&panel["contents"]) {
+            let r = if !item["playlistPanelVideoRenderer"].is_null() {
+                &item["playlistPanelVideoRenderer"]
+            } else {
+                &item["playlistPanelVideoWrapperRenderer"]["primaryRenderer"]["playlistPanelVideoRenderer"]
+            };
+            if r["videoId"].as_str() == Some(video_id)
+                && let Some(t) = panel_item(r)
+                && !t.title.trim().is_empty()
+                && t.title.trim() != video_id
+            {
+                return Ok(Some(t));
+            }
+        }
+    }
+
+    if !crate::local_data::is_yt_video_id(video_id) {
+        return Ok(None);
+    }
+
+    let watch_url = format!("https://www.youtube.com/watch?v={video_id}");
+    let resp = match crate::proxy::http()
+        .get("https://www.youtube.com/oembed")
+        .query(&[("url", watch_url.as_str()), ("format", "json")])
+        .timeout(std::time::Duration::from_secs(8))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            if next_res.is_err() {
+                return Err(e.into());
+            }
+            return Ok(None);
+        }
+    };
+
+    if matches!(resp.status().as_u16(), 400 | 401 | 403 | 404) {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        if next_res.is_err() {
+            anyhow::bail!("YouTube oEmbed HTTP {}", resp.status());
+        }
+        return Ok(None);
+    }
+    let v: Value = match resp.json().await {
+        Ok(v) => v,
+        Err(e) => {
+            if next_res.is_err() {
+                return Err(e.into());
+            }
+            return Ok(None);
+        }
+    };
+    Ok(parse_oembed_track(video_id, &v))
+}
+
+fn parse_oembed_track(video_id: &str, v: &Value) -> Option<Track> {
+    let title = v["title"].as_str()?.trim();
+    if title.is_empty() || title == video_id {
+        return None;
+    }
+    let artists = v["author_name"]
+        .as_str()
+        .map(str::trim)
+        .map(|a| a.strip_suffix(" - Topic").unwrap_or(a).trim())
+        .filter(|a| !a.is_empty())
+        .map(|name| vec![Link { name: name.to_owned(), id: None }])
+        .unwrap_or_default();
+    let thumbs = if crate::local_data::is_yt_video_id(video_id) {
+        vec![Thumb {
+            url: format!("https://i.ytimg.com/vi_webp/{video_id}/mqdefault.webp"),
+            width: 320,
+            height: 180,
+        }]
+    } else if let Some(u) = v["thumbnail_url"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        vec![Thumb::from_history_url(u.to_owned())]
+    } else {
+        Vec::new()
+    };
+    Some(Track {
+        id: video_id.to_owned(),
+        title: title.to_owned(),
+        artists,
+        album: None,
+        duration: None,
+        thumbs,
+        track_nr: None,
+        plays: None,
+        music_video: false,
+    })
+}
+
 fn parse_paired_song(v: &Value, video_id: &str) -> Option<Track> {
     let panel = &v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"][0]
         ["tabRenderer"]["content"]["musicQueueRenderer"]["content"]["playlistPanelRenderer"];
@@ -2045,6 +2146,26 @@ mod tests {
             let found = searched_song(&api, &v).await.unwrap();
             println!("{} -> {:?}", v.title, found.as_ref().map(|s| (&s.id, &s.title, s.artist_line(), s.duration)));
         }
+    }
+
+    #[test]
+    fn oembed_fallback_resolves_title_strips_topic_and_rejects_raw_id() {
+        let v = json!({
+            "title": "  Everything Goes On  ",
+            "author_name": "Porter Robinson - Topic",
+            "thumbnail_url": "https://i.ytimg.com/vi/cIXvbbhSFiA/hqdefault.jpg"
+        });
+        let track = parse_oembed_track("cIXvbbhSFiA", &v).expect("oEmbed should resolve");
+        assert_eq!(track.id, "cIXvbbhSFiA");
+        assert_eq!(track.title, "Everything Goes On");
+        assert_eq!(names(&track), ["Porter Robinson"]);
+        assert_eq!(track.thumbs.len(), 1);
+        assert_eq!(track.thumbs[0].url, "https://i.ytimg.com/vi_webp/cIXvbbhSFiA/mqdefault.webp");
+        assert_eq!((track.thumbs[0].width, track.thumbs[0].height), (320, 180));
+
+        assert!(parse_oembed_track("cIXvbbhSFiA", &json!({ "title": "cIXvbbhSFiA", "author_name": "Someone" })).is_none());
+        assert!(parse_oembed_track("cIXvbbhSFiA", &json!({ "title": "   ", "author_name": "Someone" })).is_none());
+        assert!(parse_oembed_track("cIXvbbhSFiA", &json!({})).is_none());
     }
 }
 

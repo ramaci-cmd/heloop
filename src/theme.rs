@@ -16,9 +16,10 @@ pub mod nuvia {
     pub const SURFACE_MUTED: Color32 = Color32::from_rgb(246, 244, 253);
 
     // Dark Mode Canvas & Surfaces
-    pub const BG_DARK: Color32 = Color32::from_rgb(19, 18, 26);
-    pub const BG_GRID_DARK: Color32 = Color32::from_rgb(37, 34, 51);
-    pub const SURFACE_DARK: Color32 = Color32::from_rgb(29, 27, 38);
+    pub const BG_DARK: Color32 = Color32::from_rgb(19, 18, 26);          // #13121A
+    pub const BG_GRID_DARK: Color32 = Color32::from_rgb(37, 34, 51);     // #252233
+    pub const SURFACE_DARK: Color32 = Color32::from_rgb(29, 27, 38);     // #1D1B26
+    pub const SURFACE_MUTED_DARK: Color32 = Color32::from_rgb(39, 36, 51); // #272433
 
     // Ink & Boundaries (Pitch Black Neobrutalism)
     pub const INK: Color32 = Color32::from_rgb(18, 18, 23);          // #121217
@@ -53,10 +54,15 @@ pub mod nuvia {
 
     pub const SHADOW_CARD: Vec2 = vec2(3.5, 3.5);
     pub const SHADOW_BUTTON: Vec2 = vec2(2.5, 2.5);
+    pub const SHADOW_HOVER: Vec2 = vec2(3.5, 3.5);
+    pub const SHADOW_PRESSED: Vec2 = vec2(0.5, 0.5);
+    pub const PRESS_OFFSET: Vec2 = vec2(2.0, 2.0);
     pub const SHADOW_BADGE: Vec2 = vec2(1.8, 1.8);
     pub const SHADOW_MODAL: Vec2 = vec2(5.5, 5.5);
 
     pub const RADIUS_CARD: f32 = 18.0;
+    pub const RADIUS_SIDEBAR_ITEM: f32 = 14.0;
+    pub const RADIUS_SEARCH: f32 = 22.0;
     pub const RADIUS_THUMB: f32 = 12.0;
     pub const RADIUS_PILL: f32 = 999.0;
     pub const RADIUS_INPUT: f32 = 16.0;
@@ -225,6 +231,11 @@ pub fn focus_ring(painter: &egui::Painter, rect: egui::Rect, radius: f32) {
     painter.rect_stroke(rect.expand(2.5), radius + 2.5, egui::Stroke::new(2.0, ring_color), egui::StrokeKind::Outside);
 }
 
+/// Settings keyboard focus ring: 2px outline in `text()` color with 3px offset.
+pub fn settings_focus_ring(painter: &egui::Painter, rect: egui::Rect, radius: f32) {
+    painter.rect_stroke(rect.expand(3.0), radius + 3.0, egui::Stroke::new(2.0, text()), egui::StrokeKind::Outside);
+}
+
 /// The window's base colour, under the background.
 pub fn bg() -> Color32 {
     if light() { BG_LIGHT } else { BG }
@@ -238,6 +249,11 @@ pub fn menu_fill() -> Color32 {
 /// Dialogs and cards that float over the page.
 pub fn surface_fill() -> Color32 {
     if light() { nuvia::SURFACE } else { nuvia::SURFACE_DARK }
+}
+
+/// Muted secondary surface for inactive controls and nested panels.
+pub fn surface_muted() -> Color32 {
+    if light() { nuvia::SURFACE_MUTED } else { nuvia::SURFACE_MUTED_DARK }
 }
 
 /// Theme preset multiplier for every glass surface (f32 bits; 1.0 by default).

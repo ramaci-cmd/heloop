@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 
-use super::pages::{page_title, section_label, setting_row, settings_card};
+use super::pages::{page_title, setting_row, settings_card};
 use super::widgets::{self, icon_at, named, paint_cover, pill, text_at};
 use super::{Action, App, LibTab, Page};
 use crate::model::{Target, Thumb, Track as YtTrack};
@@ -20,7 +20,7 @@ const SPOTIFY: Color32 = Color32::from_rgb(30, 215, 96);
 #[derive(Default)]
 pub struct Setup {
     /// The chosen library entry, by source.
-    picked: Option<Source>,
+    pub(super) picked: Option<Source>,
     link: String,
     /// Playlist name; follows the picked source until edited.
     name: String,
@@ -142,19 +142,18 @@ fn big_button(ui: &mut Ui, label: &str, accent: Color32, enabled: bool, width: f
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.15);
     let fill = if enabled { theme::lerp_color(accent, Color32::WHITE, 0.14 * h) } else { theme::surface_fill() };
     let fade = if enabled { 1.0 } else { 0.48 };
-    let off = if enabled && resp.is_pointer_button_down_on() {
-        vec2(0.8, 0.8)
-    } else if enabled {
-        theme::nuvia::SHADOW_BUTTON
-    } else {
-        egui::Vec2::ZERO
-    };
-    theme::nuvia::paint_pill(ui.painter(), rect, theme::with_alpha(fill, fade), theme::with_alpha(theme::nuvia::INK, fade), theme::nuvia::BORDER_BUTTON, off, theme::with_alpha(theme::nuvia::INK, fade));
-    if resp.has_focus() {
-        theme::focus_ring(ui.painter(), rect, 25.0);
-    }
+    let (p_off, off) = super::motion::press_offset(
+        ui.ctx(),
+        resp.id,
+        enabled && resp.is_pointer_button_down_on(),
+        if enabled { theme::nuvia::SHADOW_BUTTON } else { egui::Vec2::ZERO },
+        vec2(1.4, 1.4),
+    );
+    let draw_rect = rect.translate(p_off);
+    theme::nuvia::paint_pill(ui.painter(), draw_rect, theme::with_alpha(fill, fade), theme::with_alpha(theme::nuvia::INK, fade), theme::nuvia::BORDER_BUTTON, off, theme::with_alpha(theme::nuvia::INK, fade));
+    super::motion::focus_ring_fade(ui.ctx(), resp.id, ui.painter(), draw_rect, 25.0, resp.has_focus(), false);
     let fg = if enabled { theme::contrast_ink(fill) } else { theme::with_alpha(theme::text_dim(), 0.7) };
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, theme::bold(16.0), fg);
+    ui.painter().text(draw_rect.center(), Align2::CENTER_CENTER, label, theme::bold(16.0), fg);
     enabled && resp.clicked()
 }
 
@@ -162,11 +161,9 @@ fn breadcrumb(app: &mut App, ui: &mut Ui) {
     let g = widgets::galley(ui, "Settings › Transfer from Spotify", theme::regular(13.0), theme::text_dim(), 400.0);
     let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::click());
     let resp = named(resp, "Back to Settings").on_hover_cursor(egui::CursorIcon::PointingHand);
-    let c = if resp.hovered() { theme::text() } else { theme::text_dim() };
+    let c = super::motion::hover_tint(ui.ctx(), resp.id, resp.hovered(), theme::text_dim(), theme::text(), super::motion::DUR_MICRO);
     ui.painter().galley(rect.min, g, c);
-    if resp.has_focus() {
-        theme::focus_ring(ui.painter(), rect.expand(3.0), 6.0);
-    }
+    super::motion::focus_ring_fade(ui.ctx(), resp.id, ui.painter(), rect.expand(3.0), 6.0, resp.has_focus(), false);
     if resp.clicked() {
         app.actions.push(Action::Go(Page::Settings));
     }
@@ -206,13 +203,24 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             let guard = xfer.job.lock().unwrap();
             let phase = guard.as_ref().map(|j| j.phase.clone());
             drop(guard);
-            match phase {
-                None => setup(app, ui),
-                Some(Phase::Review) if app.xfer.reviewing => review(app, ui),
-                Some(Phase::Done) => done(app, ui),
-                Some(Phase::Failed(e)) => failed(app, ui, &e),
-                Some(_) => running(app, ui, now),
-            }
+            let phase_key: u8 = match &phase {
+                None => 0,
+                Some(Phase::Review) if app.xfer.reviewing => 1,
+                Some(Phase::Done) => 2,
+                Some(Phase::Failed(_)) => 3,
+                Some(_) => 4,
+            };
+            let pt = super::motion::popup_in(ui, ("xfer-phase", phase_key));
+            ui.scope(|ui| {
+                ui.multiply_opacity(0.2 + 0.8 * pt);
+                match phase {
+                    None => setup(app, ui),
+                    Some(Phase::Review) if app.xfer.reviewing => review(app, ui),
+                    Some(Phase::Done) => done(app, ui),
+                    Some(Phase::Failed(e)) => failed(app, ui, &e),
+                    Some(_) => running(app, ui, now),
+                }
+            });
         });
     });
 }
@@ -312,6 +320,7 @@ fn setup(app: &mut App, ui: &mut Ui) {
                         egui::ScrollArea::vertical()
                             .id_salt("xfer-library")
                             .auto_shrink([false, true])
+                            .animated(!theme::reduced_motion())
                             .min_scrolled_height(h)
                             .max_height(h)
                             .show_rows(ui, 64.0, library.len(), |ui, range| {
@@ -714,14 +723,22 @@ fn running(app: &mut App, ui: &mut Ui, _now: f64) {
                 if i > 0 {
                     ui.label(RichText::new("—").font(theme::regular(13.0)).color(theme::text_faint()));
                 }
-                let (text, font, color) = if k < at {
-                    (format!("✓ {label}"), theme::regular(13.0), theme::text())
-                } else if k == at {
-                    (label.clone(), theme::semibold(13.0), theme::text())
+                if k < at {
+                    let pop_s = super::motion::pop(ui.ctx(), ("xfer-step", i), true);
+                    let st = theme::anim_bool(ui.ctx(), ("xfer-step-done", i), true, super::motion::DUR_MICRO);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(RichText::new("✓").font(theme::bold(13.0 * pop_s)).color(theme::with_alpha(accent, st)));
+                        ui.label(RichText::new(label).font(theme::regular(13.0)).color(theme::with_alpha(theme::text(), st)));
+                    });
                 } else {
-                    (label.clone(), theme::regular(13.0), theme::text_dim())
-                };
-                ui.label(RichText::new(text).font(font).color(color));
+                    let (font, color) = if k == at {
+                        (theme::semibold(13.0), theme::text())
+                    } else {
+                        (theme::regular(13.0), theme::text_dim())
+                    };
+                    ui.label(RichText::new(label).font(font).color(color));
+                }
             }
         });
         ui.add_space(14.0);
@@ -857,8 +874,9 @@ fn list_header(ui: &mut Ui) {
 fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32, acts: &mut Vec<super::Action>) {
     // Same height as the rows `visible_rows` expects.
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
-    if resp.hovered() {
-        ui.painter().rect_filled(rect, 8.0, theme::glass(0.04));
+    let rh = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), super::motion::DUR_MICRO);
+    if rh > 0.01 {
+        ui.painter().rect_filled(rect, 8.0, theme::glass(0.04 * rh));
     }
     let (label, dot, fg) = match result {
         Search::Pending => ("Searching…", theme::glass(0.2), theme::text_dim()),
@@ -904,9 +922,10 @@ fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32,
             if named(r.clone(), "Play this match").on_hover_text("Play").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 acts.push(Action::Play(vec![t.clone()], 0));
             }
-            if r.hovered() {
-                ui.painter().rect_filled(img, theme::thumb_radius(), theme::shade(0.45));
-                widgets::play_triangle(ui, img.center(), 7.0, Color32::WHITE);
+            let ph = theme::anim_bool(ui.ctx(), r.id.with("h"), r.hovered(), super::motion::DUR_MICRO);
+            if ph > 0.01 {
+                ui.painter().rect_filled(img, theme::thumb_radius(), theme::shade(0.45 * ph));
+                widgets::play_triangle(ui, img.center(), 7.0, theme::with_alpha(Color32::WHITE, ph));
             }
             text_at(ui, pos2(img.right() + 10.0, rect.top() + 9.0), &t.title, theme::semibold(13.5), theme::text(), yw - 48.0);
             let meta = match &t.album {
@@ -977,9 +996,11 @@ fn review(app: &mut App, ui: &mut Ui) {
         });
     });
     ui.add_space(12.0);
+    let target_frac = (total - left) as f32 / total.max(1) as f32;
+    let anim_frac = theme::anim(ui.ctx(), "xfer-review-bar", target_frac.clamp(0.0, 1.0), super::motion::DUR_COMPONENT);
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
     ui.painter().rect_filled(bar, 3.0, theme::glass(0.12));
-    ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * (total - left) as f32 / total.max(1) as f32, 6.0)), 3.0, accent);
+    ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * anim_frac, 6.0)), 3.0, accent);
     ui.add_space(14.0);
 
     let mut decision = None;
@@ -1011,7 +1032,7 @@ fn review(app: &mut App, ui: &mut Ui) {
                     const ROW: f32 = 46.0;
                     let list_h = ui.available_height();
                     let n = if app.xfer.show_matched { matched.len() } else { total };
-                    let mut area = egui::ScrollArea::vertical().id_salt(("xfer-queue", app.xfer.show_matched)).auto_shrink([false, false]).max_height(list_h);
+                    let mut area = egui::ScrollArea::vertical().id_salt(("xfer-queue", app.xfer.show_matched)).auto_shrink([false, false]).animated(!theme::reduced_motion()).max_height(list_h);
                     // Keep the song on screen in view when it changes.
                     if !app.xfer.show_matched && app.xfer.scrolled_to != Some(at) {
                         app.xfer.scrolled_to = Some(at);
@@ -1097,6 +1118,7 @@ fn review(app: &mut App, ui: &mut Ui) {
                 egui::ScrollArea::vertical()
                     .id_salt(("xfer-cands", at))
                     .auto_shrink([false, false])
+                    .animated(!theme::reduced_motion())
                     .min_scrolled_height(room)
                     .max_height(room)
                     .show(ui, |ui| {
@@ -1207,29 +1229,33 @@ pub fn pick_banner(app: &mut App, ui: &mut Ui) -> bool {
     let accent = app.accent_color();
     let mut back = false;
     ui.add_space(8.0);
-    egui::Frame::new()
-        .fill(theme::with_alpha(accent, 0.12))
-        .stroke(egui::Stroke::new(1.0, theme::with_alpha(accent, 0.35)))
-        .corner_radius(theme::panel_radius())
-        .inner_margin(14)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let (img, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
-                paint_cover(ui, img, &spotify_thumbs(&sp.art), 6.0, 1.0);
-                ui.add_space(8.0);
-                let text_w = (ui.available_width() - 200.0).max(120.0);
-                ui.vertical(|ui| {
-                    ui.set_width(text_w);
-                    ui.label(RichText::new("CHOOSING A MATCH FOR").font(theme::bold(11.5)).color(theme::text_faint()));
-                    ui.add(egui::Label::new(RichText::new(format!("{} · {}", sp.name, sp.artist_line())).font(theme::semibold(15.0)).color(theme::text())).truncate());
-                    dim(ui, "Click a song to use it. Click a cover to play it.");
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    back = pill(ui, "Back to transfer", Some(icon::CHEVRON_LEFT), false).clicked();
+    let pt = super::motion::popup_in(ui, ("pick-banner", at));
+    ui.scope(|ui| {
+        ui.multiply_opacity(pt);
+        egui::Frame::new()
+            .fill(theme::with_alpha(accent, 0.12))
+            .stroke(egui::Stroke::new(1.0, theme::with_alpha(accent, 0.35)))
+            .corner_radius(theme::panel_radius())
+            .inner_margin(14)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (img, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
+                    paint_cover(ui, img, &spotify_thumbs(&sp.art), 6.0, 1.0);
+                    ui.add_space(8.0);
+                    let text_w = (ui.available_width() - 200.0).max(120.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(text_w);
+                        ui.label(RichText::new("CHOOSING A MATCH FOR").font(theme::bold(11.5)).color(theme::text_faint()));
+                        ui.add(egui::Label::new(RichText::new(format!("{} · {}", sp.name, sp.artist_line())).font(theme::semibold(15.0)).color(theme::text())).truncate());
+                        dim(ui, "Click a song to use it. Click a cover to play it.");
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        back = pill(ui, "Back to transfer", Some(icon::CHEVRON_LEFT), false).clicked();
+                    });
                 });
             });
-        });
+    });
     ui.add_space(6.0);
     if back {
         app.actions.push(Action::Go(Page::Transfer));
@@ -1264,9 +1290,10 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
     let img = Rect::from_min_size(pos2(rect.left() + 40.0, rect.center().y - 20.0), vec2(40.0, 40.0));
     paint_cover(ui, img, &t.thumbs, theme::thumb_radius(), 1.0);
     let play = ui.interact(img, resp.id.with("play"), Sense::click());
-    if play.hovered() {
-        ui.painter().rect_filled(img, theme::thumb_radius(), theme::shade(0.45));
-        widgets::play_triangle(ui, img.center(), 8.0, Color32::WHITE);
+    let ph = theme::anim_bool(ui.ctx(), play.id.with("h"), play.hovered(), super::motion::DUR_MICRO);
+    if ph > 0.01 {
+        ui.painter().rect_filled(img, theme::thumb_radius(), theme::shade(0.45 * ph));
+        widgets::play_triangle(ui, img.center(), 8.0, theme::with_alpha(Color32::WHITE, ph));
     }
     let play = named(play, "Play").on_hover_text("Play").on_hover_cursor(egui::CursorIcon::PointingHand);
     let mut right = rect.right() - 12.0;
@@ -1450,55 +1477,26 @@ fn failed(app: &mut App, ui: &mut Ui, e: &str) {
 
 // ------------------------------------------------------------ settings, sidebar
 
-/// Settings › Import.
-pub fn settings_section(app: &mut App, ui: &mut Ui) {
-    let xfer = app.transfer.clone();
-    xfer.ensure_account(&app.backend);
-    section_label(ui, "Import", None);
-    let account = xfer.account.lock().unwrap().clone();
-    let mut open = false;
-    settings_card(ui, |ui| {
-        let w = ui.available_width();
-        let stacked = w < 560.0 || super::shell::is_mobile(ui.ctx());
-        let desc = "Copy your Liked Songs or any playlist into YouTube Music. It runs in the background, so you can keep listening.";
-        if stacked {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let (b, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-                badge(ui, b);
-                ui.add_space(8.0);
-                let tw = (ui.available_width() - 8.0).max(80.0);
-                ui.vertical(|ui| {
-                    ui.label(widgets::galley(ui, "Transfer from Spotify", theme::semibold(14.5), theme::text(), tw));
-                    ui.add_space(2.0);
-                    ui.label(widgets::galley_wrapped(ui, desc, theme::regular(12.5), theme::text_dim(), tw, 4));
-                });
-            });
-            ui.add_space(8.0);
-            open = pill(ui, "Open", None, true).clicked();
-            ui.add_space(8.0);
-        } else {
-            let tw = (w - 60.0 - 120.0).max(160.0);
-            let title_g = widgets::galley(ui, "Transfer from Spotify", theme::semibold(14.5), theme::text(), tw);
-            let desc_g = widgets::galley_wrapped(ui, desc, theme::regular(12.5), theme::text_dim(), tw, 3);
-            let text_h = title_g.size().y + 3.0 + desc_g.size().y;
-            let h = (text_h + 26.0).max(78.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-            let b = Rect::from_min_size(pos2(rect.left(), rect.center().y - 22.0), vec2(44.0, 44.0));
-            badge(ui, b);
-            let x = b.right() + 16.0;
-            let top = rect.center().y - text_h / 2.0;
-            ui.painter().galley(pos2(x, top), title_g.clone(), theme::text());
-            ui.painter().galley(pos2(x, top + title_g.size().y + 3.0), desc_g, theme::text_dim());
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
-            open = pill(&mut child, "Open", None, true).clicked();
-        }
-        super::pages::divider(ui);
-        spotify_account_row(app, ui, &account, false);
-    });
-    if open {
-        app.actions.push(Action::Go(Page::Transfer));
+/// Brief status line for Settings › Accounts › Transfer from Spotify.
+pub fn status_summary(app: &App) -> String {
+    let guard = app.transfer.job.lock().unwrap();
+    if let Some(job) = guard.as_ref() {
+        return match &job.phase {
+            Phase::Reading => format!("Reading {}…", job.name),
+            Phase::Searching if job.paused => format!("Paused · {} of {} searched", fmt_n(job.searched()), fmt_n(job.tracks.len())),
+            Phase::Searching => format!("Copying {} · {} of {} searched", job.name, fmt_n(job.searched()), fmt_n(job.tracks.len())),
+            Phase::Checking => format!("Checking doubtful songs for {}…", job.name),
+            Phase::Review => format!("Review needed for {}", job.name),
+            Phase::Saving => format!("Saving {} · {} of {}", job.name, fmt_n(job.saving.0), fmt_n(job.saving.1)),
+            Phase::Done => format!("Finished copying {}", job.name),
+            Phase::Failed(_) => format!("Stopped while copying {}", job.name),
+        };
     }
+    drop(guard);
+    if let Some(r) = app.transfer.resumable.lock().unwrap().as_ref() {
+        return format!("Resumable: \"{}\" ({} of {} searched).", r.name, fmt_n(r.searched), fmt_n(r.total));
+    }
+    "Copy your Liked Songs or any playlist into YouTube Music. Runs in the background.".to_owned()
 }
 
 /// Whether the sidebar shows the transfer card: while it runs, waits or failed, and for
@@ -1555,8 +1553,9 @@ pub fn sidebar_card(app: &mut App, ui: &mut Ui, collapsed: bool, fade: f32, icon
         text_at(ui, pos2(rect.left() + 48.0, rect.top() + 14.0), "Spotify transfer", theme::semibold(13.0), c, st.left() - rect.left() - 56.0);
     }
     let bar = Rect::from_min_max(pos2(rect.left() + 12.0, rect.bottom() - 14.0), pos2(rect.right() - 12.0, rect.bottom() - 10.0));
+    let anim_frac = theme::anim(ui.ctx(), "xfer-side-bar", frac.clamp(0.0, 1.0), super::motion::DUR_COMPONENT);
     ui.painter().rect_filled(bar, 2.0, theme::glass(0.14));
-    ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * frac.clamp(0.0, 1.0), bar.height())), 2.0, accent);
+    ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * anim_frac, bar.height())), 2.0, accent);
     if resp.clicked() {
         app.actions.push(Action::Go(Page::Transfer));
     }

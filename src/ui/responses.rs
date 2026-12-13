@@ -31,6 +31,7 @@ impl App {
             match ev {
                 AudioEvent::Finished { generation } if generation == self.generation && self.jam.guest() => {}
                 AudioEvent::Finished { generation } if generation == self.generation => {
+                    self.finish_local_listen(generation);
                     if self.queue.repeat == Repeat::One {
                         self.play_current();
                     } else {
@@ -40,6 +41,7 @@ impl App {
                 AudioEvent::Finished { .. } => {}
                 // Crossfade into the next song; repeat-one and the end of the queue wait for the end.
                 AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.queue.repeat != Repeat::One => {
+                    self.finish_local_listen(generation);
                     // Automix: the next song eases in under this one, which keeps the
                     // player until the blend has given the next song the louder half
                     // (see `MixFrom`).
@@ -53,7 +55,14 @@ impl App {
                             .unwrap_or(0.0);
                         let mix = self.audio.status.mix_secs(Some(std::time::Duration::from_secs_f32(total)));
                         if total > 0.0 && mix > 0.5 {
-                            self.pending_mix = Some(MixFrom { track: from, total, mix, started: false, released: false });
+                            self.pending_mix = Some(MixFrom {
+                                track: from,
+                                total,
+                                mix,
+                                switch_at: super::playback::MIX_SWITCH,
+                                started: false,
+                                released: false,
+                            });
                         }
                     }
                     let before = self.playing_id().map(str::to_owned);
@@ -67,6 +76,72 @@ impl App {
                     }
                 }
                 AudioEvent::Ending { .. } => {}
+                // The audio thread already started the prepared next song (equal-power crossfade or gapless).
+                AudioEvent::Transitioned { from_generation, to_generation, video_id, mode, fade_ms }
+                    if from_generation == self.generation && !self.jam.guest() =>
+                {
+                    self.finish_local_listen(from_generation);
+                    let outgoing = self.playing_track().cloned();
+                    let outgoing_pos = self.audio.status.outgoing_position().as_secs_f32();
+                    if self.queue.advance() {
+                        self.queue.started();
+                        self.generation = to_generation;
+                        self.resume_at = None;
+                        self.resume_counts = false;
+                        self.audio_info = None;
+                        self.buffering = false;
+                        self.recoveries = 0;
+                        self.skip_streak = 0;
+                        self.seek_drag = None;
+                        // Hold the outgoing song on screen until the incoming equal-power curve crosses dominance at 50%.
+                        self.mix_from = if fade_ms >= 1000 {
+                            outgoing.and_then(|track| {
+                                let mix = fade_ms as f32 / 1000.0;
+                                let total = track.duration.map(|d| d as f32).unwrap_or(0.0).max(outgoing_pos + mix);
+                                (total > 0.0).then_some(MixFrom {
+                                    track,
+                                    total,
+                                    mix,
+                                    switch_at: 0.50,
+                                    started: true,
+                                    released: false,
+                                })
+                            })
+                        } else {
+                            None
+                        };
+                        self.pending_mix = None;
+                        self.playing_as = None;
+                        self.play_started_at = Some(std::time::Instant::now());
+                        self.last_auto_transition_at = Some(std::time::Instant::now());
+                        self.transition_feedback_recorded = false;
+                        self.prefetched_for = None;
+                        self.warmed_for = None;
+                        if let Some(track) = self.current().cloned() {
+                            if self.audio.status.duration().is_none() {
+                                self.audio.status.duration_ms.store(track.duration.map_or(0, |d| d as u64 * 1000), std::sync::atomic::Ordering::Relaxed);
+                            }
+                            log::info!("ui: synced {:?} transition to \"{}\" ({fade_ms} ms)", mode, track.title);
+                            self.backend.request(Req::CommitTransition {
+                                generation: to_generation,
+                                video_id,
+                                listed: track.id.clone(),
+                                report: true,
+                            });
+                            if self.mix_hold().is_none() {
+                                self.show_in_media(&track);
+                                self.request_art();
+                                self.refresh_lyrics(track);
+                            }
+                        }
+                        if let Some(m) = &mut self.media {
+                            m.set_playing(true);
+                        }
+                        self.top_up();
+                        self.drive_prefetch();
+                    }
+                }
+                AudioEvent::Transitioned { .. } => {}
                 AudioEvent::Interrupted { generation, at, reason } if generation == self.generation => self.recover(at, &reason),
                 AudioEvent::Interrupted { .. } => {}
                 AudioEvent::Error(e) => self.toast(e),
@@ -557,6 +632,7 @@ impl App {
             Resp::SpotifyLoggedIn(user) => {
                 let interactive = std::mem::take(&mut self.spotify_signing_in);
                 self.spotify_logged_in = true;
+                self.spotify_sync.reset_on_auth_change();
                 let name = user.display_name.clone().unwrap_or_else(|| user.id.clone());
                 let avatar = user.images.first().map(|img| img.url.clone());
                 self.spotify_user = Some(user);
@@ -582,6 +658,7 @@ impl App {
                 self.spotify_signing_in = false;
                 self.spotify_logged_in = false;
                 self.spotify_user = None;
+                self.spotify_sync.reset_on_auth_change();
                 let ytm_logged_in = self.backend.api().account().is_some();
                 self.on_logged_in(ytm_logged_in, now);
                 self.toast("Signed out of Spotify");
@@ -632,6 +709,33 @@ impl App {
                 }
             }
             Resp::PlaybackAcknowledged => {}
+            Resp::SyncedSpotifyHistory { records, needs_reauth, error } => {
+                let manual = self.spotify_sync.apply_result(needs_reauth, error.clone());
+                if !records.is_empty() {
+                    match self.local_store.import_remote_records(records) {
+                        Ok(outcome) => {
+                            self.local_data.history = outcome.history;
+                            self.spotify_sync.possible_gap = outcome.possible_gap;
+                            if outcome.added > 0 {
+                                log::info!("spotify history sync: imported {} new plays (overlap={})", outcome.added, outcome.overlap_count);
+                            }
+                        }
+                        Err(e) => log::warn!("spotify history import failed: {e}"),
+                    }
+                }
+                if manual && let Some(err) = error {
+                    self.toast(err);
+                }
+            }
+            Resp::ResolvedHistoryMeta(resolved) => {
+                self.history_meta_busy = false;
+                if !resolved.is_empty() {
+                    match self.local_store.patch_history_metadata(&resolved) {
+                        Ok(updated) => self.local_data.history = updated,
+                        Err(e) => log::warn!("history metadata patch failed: {e}"),
+                    }
+                }
+            }
             Resp::Error(e) => self.on_error(e),
         }
     }
@@ -761,6 +865,7 @@ impl App {
             // an album like this needs it too. Stop on the song instead.
             if let Some(why) = account_block(&reason, self.logged_in) {
                 self.skip_streak = 0;
+                self.audio.send(AudioCmd::Stop);
                 self.toast(why.replace("{title}", &title));
             } else if has_next && self.skip_streak < MAX_SKIPS {
                 // Don't stall the queue on one unplayable song.
@@ -769,6 +874,7 @@ impl App {
                 self.next();
             } else {
                 self.skip_streak = 0;
+                self.audio.send(AudioCmd::Stop);
                 self.toast(format!("Can't play \"{title}\": {reason}"));
             }
         }
@@ -847,6 +953,8 @@ impl App {
         } else {
             e
         };
+        self.spotify_sync.clear_busy_on_error(&msg);
+        self.history_meta_busy = false;
         self.toast(msg);
     }
 }
@@ -954,13 +1062,76 @@ mod account_block_tests {
         // Liking t3 and listening to t2 promotes t3 then t2 ahead of t1.
         let mut data = LocalMusicData::default();
         data.favorites.insert("ytmusic:t3".into());
-        data.history.push(ListeningRecord {
-            provider: "ytmusic".into(),
-            track_id: "t2".into(),
-            played_at_unix: 999_000,
-            listened_seconds: 45,
-        });
+        data.history.push(ListeningRecord::simple("ytmusic", "t2", 999_000, 45, true));
         let ranked = rerank_explore_tracks(candidates, &data, &empty, &empty, 1_000_000);
         assert_eq!(ranked.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t3", "t2", "t1"]);
+    }
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::super::SpotifySyncState;
+
+    #[test]
+    fn apply_result_resets_busy_and_records_reauth_or_error() {
+        let mut sync = SpotifySyncState::default();
+        sync.begin_sync(120.0, true);
+        assert!(sync.busy);
+        assert!(sync.manual);
+
+        let manual = sync.apply_result(true, Some("missing scope".into()));
+        assert!(manual);
+        assert!(!sync.busy);
+        assert!(!sync.manual);
+        assert!(sync.needs_reauth);
+        assert_eq!(sync.error.as_deref(), Some("missing scope"));
+
+        sync.begin_sync(240.0, false);
+        assert!(sync.error.is_none());
+        let manual = sync.apply_result(false, Some("rate limited".into()));
+        assert!(!manual);
+        assert!(!sync.busy);
+        assert!(!sync.needs_reauth);
+        assert_eq!(sync.error.as_deref(), Some("rate limited"));
+
+        sync.begin_sync(300.0, true);
+        let manual = sync.apply_result(false, None);
+        assert!(manual);
+        assert!(!sync.busy);
+        assert!(!sync.needs_reauth);
+        assert!(sync.error.is_none());
+    }
+
+    #[test]
+    fn clear_busy_on_error_only_clears_active_sync_and_sets_error() {
+        let mut sync = SpotifySyncState::default();
+        sync.clear_busy_on_error("unrelated error");
+        assert!(!sync.busy);
+        assert!(sync.error.is_none());
+
+        sync.begin_sync(50.0, true);
+        sync.clear_busy_on_error("network timeout");
+        assert!(!sync.busy);
+        assert!(!sync.manual);
+        assert_eq!(sync.error.as_deref(), Some("network timeout"));
+    }
+
+    #[test]
+    fn reset_on_auth_change_clears_all_transient_sync_state() {
+        let mut sync = SpotifySyncState {
+            last_at: 100.0,
+            possible_gap: true,
+            needs_reauth: true,
+            busy: true,
+            manual: true,
+            error: Some("expired".into()),
+        };
+        sync.reset_on_auth_change();
+        assert!(!sync.busy);
+        assert!(!sync.needs_reauth);
+        assert!(!sync.manual);
+        assert!(!sync.possible_gap);
+        assert!(sync.error.is_none());
+        assert_eq!(sync.last_at, 100.0);
     }
 }

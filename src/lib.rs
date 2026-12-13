@@ -35,6 +35,7 @@ pub mod spotify;
 pub mod stream;
 pub mod theme;
 pub mod transfer;
+pub mod transition;
 pub mod translate;
 pub mod tray;
 pub mod turnstile;

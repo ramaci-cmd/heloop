@@ -22,7 +22,11 @@ impl App {
             }
             return;
         }
-        let Some(mut dialog) = self.dialog.take() else { return };
+        let _ = super::motion::modal_in_out(ctx, "confirm-delete", false);
+        let Some(mut dialog) = self.dialog.take() else {
+            let _ = super::motion::modal_in_out(ctx, "playlist-dialog", false);
+            return;
+        };
         let accent = self.accent_color();
         let mut done = false;
         let heading = match &dialog {
@@ -35,7 +39,9 @@ impl App {
             Dialog::DiscordToken { .. } => "Connect Discord with token",
         };
         // The same modal card as "Delete playlist?" and the update dialog.
-        let modal = egui::Modal::new(egui::Id::unique("playlist-dialog")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+        let m = super::motion::modal_in_out(ctx, "playlist-dialog", true);
+        let modal = egui::Modal::new(egui::Id::unique("playlist-dialog")).frame(notes::surface()).backdrop_color(theme::shade(super::motion::MODAL_BACKDROP_ALPHA * m)).show(ctx, |ui| {
+            ui.multiply_opacity(m);
             ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
             egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -51,7 +57,7 @@ impl App {
                         pages::divider(ui);
                         ui.add_space(6.0);
                         let cards = self.library.as_ref().map(|l| l.playlists.clone()).unwrap_or_default();
-                        egui::ScrollArea::vertical().max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(340.0).auto_shrink([false, true]).animated(!theme::reduced_motion()).show(ui, |ui| {
                             for card in cards {
                                 if let Target::Playlist(id) = card.target {
                                     if !id.starts_with("PL") { continue; }
@@ -111,7 +117,7 @@ impl App {
                         done |= cancel;
                     }
                     Dialog::DiscordToken { text } => {
-                        let field = text_field(ui, "Discord token", text, false, "Paste your Discord token");
+                        let field = secret_text_field(ui, "Discord token", text, "Paste your Discord token");
                         if ui.memory(|m| m.focused().is_none()) { field.request_focus(); }
                         ui.add_space(8.0);
                         ui.add(egui::Label::new(
@@ -168,16 +174,16 @@ impl App {
                         if on { change = Some(CollabChange::Collaborate(true)) } else { *confirm_off = true }
                     }
                 });
-                if c.on {
+                super::motion::fade_block(ui, "collab-allow-new", c.on, |ui| {
                     pages::setting_row(ui, "Allow new collaborators", Some("Turn off to stop new people joining with the link."), |ui| {
                         let mut on = c.allow_new;
                         if pages::toggle(ui, &mut on, "Allow new collaborators").changed() {
                             change = Some(CollabChange::AllowNew(on));
                         }
                     });
-                }
+                });
             });
-            if c.on {
+            super::motion::fade_block(ui, "collab-details", c.on, |ui| {
                 ui.add_space(10.0);
                 if let Some(link) = c.invite_link.as_deref().filter(|_| c.allow_new) {
                     if widgets::pill(ui, "Copy invite link", Some(theme::icon::LINK), true).clicked() {
@@ -198,7 +204,7 @@ impl App {
                     ui.label(egui::RichText::new(name).font(theme::regular(14.0)).color(theme::text()));
                     ui.add_space(4.0);
                 }
-            }
+            });
             ui.add_space(24.0);
             // Each switch applies right away, so there's nothing to cancel.
             if done_button(ui) {
@@ -220,6 +226,15 @@ fn field_label(ui: &mut Ui, label: &str) {
 
 /// A labelled text box on a glass fill, like the jam and transfer pages' inputs.
 pub(super) fn text_field(ui: &mut Ui, label: &str, text: &mut String, multiline: bool, hint: &str) -> egui::Response {
+    text_field_inner(ui, label, text, multiline, false, hint)
+}
+
+/// A masked single-line text box for tokens and secrets (never displays plaintext).
+pub(super) fn secret_text_field(ui: &mut Ui, label: &str, text: &mut String, hint: &str) -> egui::Response {
+    text_field_inner(ui, label, text, false, true, hint)
+}
+
+fn text_field_inner(ui: &mut Ui, label: &str, text: &mut String, multiline: bool, password: bool, hint: &str) -> egui::Response {
     use egui::{Sense, vec2};
     if !label.is_empty() {
         field_label(ui, label);
@@ -228,7 +243,11 @@ pub(super) fn text_field(ui: &mut Ui, label: &str, text: &mut String, multiline:
     // Painted first, so the text box draws over it.
     let bg = ui.painter().add(egui::Shape::Noop);
     let inner = rect.shrink2(vec2(14.0, if multiline { 10.0 } else { 4.0 }));
-    let edit = if multiline { egui::TextEdit::multiline(text).desired_rows(4) } else { egui::TextEdit::singleline(text).align(egui::Align2::LEFT_CENTER) };
+    let edit = if multiline {
+        egui::TextEdit::multiline(text).desired_rows(4)
+    } else {
+        egui::TextEdit::singleline(text).password(password).align(egui::Align2::LEFT_CENTER)
+    };
     let resp = ui.put(
         inner,
         edit.hint_text(egui::RichText::new(hint).color(theme::text_faint())).font(theme::regular(14.0)).frame(egui::Frame::NONE).desired_width(inner.width()),
@@ -271,10 +290,10 @@ fn privacy_picker(ui: &mut Ui, privacy: &mut Option<String>) {
             *privacy = if on { None } else { Some(value.to_owned()) };
         }
     }
-    if privacy.is_none() {
+    super::motion::expand_collapse(ui, "privacy-unchanged", privacy.is_none(), |ui| {
         ui.add_space(8.0);
         ui.label(egui::RichText::new("Unchanged. Pick one to change who can see it.").font(theme::regular(12.5)).color(theme::text_faint()));
-    }
+    });
 }
 
 /// Cancel and a primary button, right-aligned: (primary clicked, cancel clicked).
@@ -290,15 +309,23 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, enabled: bool, accent: Color32) ->
         let resp = widgets::named(resp, primary)
             .on_hover_cursor(if enabled { egui::CursorIcon::PointingHand } else { egui::CursorIcon::NotAllowed });
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.15);
+        let (p_off, s_off) = super::motion::press_offset(
+            ui.ctx(),
+            resp.id,
+            enabled && resp.is_pointer_button_down_on(),
+            if enabled { theme::nuvia::SHADOW_BUTTON } else { egui::Vec2::ZERO },
+            vec2(1.4, 1.4),
+        );
+        let draw_rect = rect.translate(p_off);
         let draw_fill = theme::lerp_color(fill, theme::nuvia::DREAM_LILAC, 0.25 * h);
         let fade = if enabled { 1.0 } else { 0.45 };
         theme::nuvia::paint_pill(
             ui.painter(),
-            rect,
+            draw_rect,
             theme::with_alpha(draw_fill, fade),
             theme::with_alpha(theme::nuvia::INK, fade),
             theme::nuvia::BORDER_BUTTON,
-            if enabled { theme::nuvia::SHADOW_BUTTON } else { egui::Vec2::ZERO },
+            s_off,
             theme::with_alpha(theme::nuvia::INK, fade),
         );
         if resp.has_focus() { theme::focus_ring(ui.painter(), rect, rect.height() / 2.0); }
@@ -338,7 +365,9 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
 /// "Delete playlist?" as a modal card: Some(true) delete, Some(false) cancel, None still open.
 fn confirm_delete(ctx: &egui::Context, title: &str, _accent: Color32) -> Option<bool> {
     let mut answer = None;
-    let modal = egui::Modal::new(egui::Id::unique("confirm-delete")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+    let m = super::motion::modal_in_out(ctx, "confirm-delete", true);
+    let modal = egui::Modal::new(egui::Id::unique("confirm-delete")).frame(notes::surface()).backdrop_color(theme::shade(super::motion::MODAL_BACKDROP_ALPHA * m)).show(ctx, |ui| {
+        ui.multiply_opacity(m);
         ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -355,10 +384,12 @@ fn confirm_delete(ctx: &egui::Context, title: &str, _accent: Color32) -> Option<
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 40.0, 38.0), egui::Sense::click());
                 let resp = widgets::named(resp, "Delete playlist").on_hover_cursor(egui::CursorIcon::PointingHand);
                 let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+                let (p_off, s_off) = super::motion::press_offset(ui.ctx(), resp.id, resp.is_pointer_button_down_on(), theme::nuvia::SHADOW_BUTTON, egui::vec2(1.6, 1.6));
+                let draw_rect = rect.translate(p_off);
                 let fill = theme::lerp_color(Color32::from_rgb(204, 32, 48), Color32::from_rgb(176, 24, 40), h);
-                theme::nuvia::paint_pill(ui.painter(), rect, fill, theme::nuvia::INK, theme::nuvia::BORDER_BUTTON, theme::nuvia::SHADOW_BUTTON, theme::nuvia::INK);
-                if resp.has_focus() { theme::focus_ring(ui.painter(), rect, rect.height() / 2.0); }
-                ui.painter().galley(rect.center() - g.size() / 2.0, g, Color32::WHITE);
+                theme::nuvia::paint_pill(ui.painter(), draw_rect, fill, theme::nuvia::INK, theme::nuvia::BORDER_BUTTON, s_off, theme::nuvia::INK);
+                super::motion::focus_ring_fade(ui.ctx(), resp.id, ui.painter(), draw_rect, draw_rect.height() / 2.0, resp.has_focus(), false);
+                ui.painter().galley(draw_rect.center() - g.size() / 2.0, g, Color32::WHITE);
                 if resp.clicked() {
                     answer = Some(true);
                 }

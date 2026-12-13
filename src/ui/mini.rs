@@ -595,10 +595,13 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let vr = named(ui.interact(vol_rect, ui.scope_id().with("mini-square-volume-toggle"), Sense::click()), "Mute / unmute")
         .on_hover_text(if vol == 0.0 { "Unmute" } else { "Mute" })
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    glyphs::draw(ui, vol_rect.center(), 16.0, vg, theme::with_alpha(Color32::WHITE, reveal));
-    if vr.has_focus() {
-        theme::focus_ring(ui.painter(), vol_rect, 8.0);
+    let vh = theme::anim_bool(&ctx, vr.id.with("h"), vr.hovered(), super::motion::DUR_MICRO);
+    let (vp_off, _) = super::motion::press_offset(&ctx, vr.id, vr.is_pointer_button_down_on(), Vec2::ZERO, vec2(0.8, 0.8));
+    if vh > 0.01 {
+        ui.painter().circle_filled(vol_rect.center() + vp_off, 12.0, Color32::WHITE.gamma_multiply(0.18 * reveal * vh));
     }
+    glyphs::draw(ui, vol_rect.center() + vp_off, 16.0, vg, theme::with_alpha(Color32::WHITE, reveal * (0.78 + 0.22 * vh)));
+    super::motion::focus_ring_fade(&ctx, vr.id, ui.painter(), vol_rect, 8.0, vr.has_focus(), false);
     if vr.clicked() && reveal > 0.5 {
         let stash = super::shell::unmute_id();
         if vol > 0.0 {
@@ -608,8 +611,11 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
             app.audio.set_volume(ui.data(|d| d.get_temp::<f32>(stash)).unwrap_or(0.6));
         }
     }
-    if reveal > 0.5 {
-        super::shell::volume_slider(app, ui, Rect::from_min_max(pos2(top.left() + 88.0, top.top() + 7.0), pos2(top.right() - 8.0, top.bottom() - 7.0)), "mini-square");
+    if reveal > 0.02 {
+        ui.scope(|ui| {
+            ui.multiply_opacity(reveal);
+            super::shell::volume_slider(app, ui, Rect::from_min_max(pos2(top.left() + 88.0, top.top() + 7.0), pos2(top.right() - 8.0, top.bottom() - 7.0)), "mini-square");
+        });
     }
 
     // Metadata and song actions keep the reference's bottom-left placement.
@@ -632,15 +638,23 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         let like = named(ui.interact(like_rect, ui.scope_id().with("mini-square-like"), Sense::click()), if liked { "Unlike" } else { "Like" })
             .on_hover_text(if liked { "Remove from favourites" } else { "Add to favourites" })
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        glyphs::draw(ui, like_rect.center(), 18.0, if liked { glyphs::STAR_FILLED } else { glyphs::STAR }, theme::with_alpha(Color32::WHITE, reveal));
-        if like.has_focus() {
-            theme::focus_ring(ui.painter(), like_rect, 15.0);
+        let lh = theme::anim_bool(&ctx, like.id.with("h"), like.hovered(), super::motion::DUR_MICRO);
+        let (lp_off, _) = super::motion::press_offset(&ctx, like.id, like.is_pointer_button_down_on(), Vec2::ZERO, vec2(0.8, 0.8));
+        let l_pop = super::motion::pop(&ctx, like.id, liked);
+        let l_col = super::motion::hover_tint(&ctx, like.id.with("liked"), liked, Color32::WHITE, theme::nuvia::COTTON_CANDY, super::motion::DUR_MICRO);
+        if lh > 0.01 {
+            ui.painter().circle_filled(like_rect.center() + lp_off, 14.0, Color32::WHITE.gamma_multiply(0.16 * reveal * lh));
         }
+        glyphs::draw(ui, like_rect.center() + lp_off, 18.0 * l_pop, if liked { glyphs::STAR_FILLED } else { glyphs::STAR }, theme::with_alpha(l_col, reveal * (0.82 + 0.18 * lh)));
+        super::motion::focus_ring_fade(&ctx, like.id, ui.painter(), like_rect, 15.0, like.has_focus(), false);
         if like.clicked() && reveal > 0.5 {
             app.actions.push(Action::Like(heard.clone(), !liked));
         }
-        if reveal > 0.5 {
-            super::nowplaying::options_menu(app, ui, Rect::from_center_size(pos2(right - 17.0, meta_top + 12.0), Vec2::splat(30.0)), &heard, app.np_tab == super::NpTab::Lyrics);
+        if reveal > 0.02 {
+            ui.scope(|ui| {
+                ui.multiply_opacity(reveal);
+                super::nowplaying::options_menu(app, ui, Rect::from_center_size(pos2(right - 17.0, meta_top + 12.0), Vec2::splat(30.0)), &heard, app.np_tab == super::NpTab::Lyrics);
+            });
         }
     } else {
         text_at(ui, pos2(r.left() + 14.0, meta_top), "Nothing playing", theme::semibold(14.0), theme::with_alpha(Color32::WHITE, reveal), title_width);
@@ -663,20 +677,26 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         play.on_hover_cursor(egui::CursorIcon::NotAllowed)
     };
     let ph = theme::anim_bool(&ctx, play.id.with("hover"), enabled && play.hovered(), 0.12);
+    let (pp_off, _) = super::motion::press_offset(&ctx, play.id, enabled && play.is_pointer_button_down_on(), Vec2::ZERO, vec2(1.0, 1.0));
     let play_fade = reveal * if enabled { 1.0 } else { 0.4 };
     if app.buffering {
-        let c = play.rect.center();
+        let c = play.rect.center() + pp_off;
         let a = now as f32 * 6.0;
         let pts: Vec<Pos2> = (0..18).map(|i| c + vec2((a + i as f32 * 0.25).cos(), (a + i as f32 * 0.25).sin()) * 10.0).collect();
         ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(pts, egui::epaint::PathStroke::new(2.2, theme::with_alpha(Color32::WHITE, play_fade)))));
         ctx.request_repaint_after(Duration::from_millis(33));
     } else {
-        let glyph = if app.playing() { glyphs::PAUSE } else { glyphs::PLAY };
-        glyphs::draw(ui, play.rect.center(), 31.0, glyph, theme::with_alpha(Color32::WHITE, play_fade * (0.78 + 0.22 * ph)));
+        let morph = theme::anim_bool(&ctx, play.id.with("morph"), app.playing(), super::motion::DUR_MICRO);
+        let c = play.rect.center() + pp_off;
+        let a = play_fade * (0.78 + 0.22 * ph);
+        if morph < 0.99 {
+            glyphs::draw(ui, c, 31.0, glyphs::PLAY, theme::with_alpha(Color32::WHITE, a * (1.0 - morph)));
+        }
+        if morph > 0.01 {
+            glyphs::draw(ui, c, 31.0, glyphs::PAUSE, theme::with_alpha(Color32::WHITE, a * morph));
+        }
     }
-    if play.has_focus() {
-        theme::focus_ring(ui.painter(), play.rect, 21.0);
-    }
+    super::motion::focus_ring_fade(&ctx, play.id, ui.painter(), play.rect, 21.0, play.has_focus(), false);
     if play.clicked() && reveal > 0.5 && enabled { app.toggle(); }
     let next = button(ui, pos2(cx + 60.0, cy), 34.0, "next", Mark::Font(icon::SKIP_FORWARD), "Next", enabled, false, reveal);
     if next.clicked() && reveal > 0.5 && enabled { app.next(); }

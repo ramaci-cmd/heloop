@@ -126,8 +126,9 @@ pub fn linked_text(
         let r = Rect::from_min_max(pos2(pos.x + x0, rect.top()), pos2(pos.x + x1, rect.bottom()));
         let resp = ui.interact(r, ui.scope_id().with(("artist-link", text, i, pos.x as i32, pos.y as i32)), Sense::click());
         let resp = named(resp, &l.name).on_hover_cursor(egui::CursorIcon::PointingHand);
-        if resp.hovered() {
-            ui.painter().hline(r.x_range(), r.bottom() - 1.0, egui::Stroke::new(1.0, color));
+        let lh = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), super::motion::DUR_MICRO);
+        if lh > 0.01 {
+            ui.painter().hline(r.x_range(), r.bottom() - 1.0, egui::Stroke::new(1.0, theme::with_alpha(color, lh)));
         }
         if resp.clicked() {
             acts.push(Action::Open(Target::Artist(id.clone())));
@@ -163,7 +164,12 @@ pub fn heart(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill
             })
             .collect()
     });
-    let s = size / 34.0;
+    let pop_scale = super::motion::pop(
+        ui.ctx(),
+        ("heart", center.x.round() as i32, center.y.round() as i32),
+        fill > 0.5,
+    );
+    let s = (size * pop_scale) / 34.0;
     let pts: Vec<Pos2> = unit.iter().map(|v| center + *v * s).collect();
     if fill > 0.0 {
         // The heart is star-shaped around a point just below its middle, so a fan fills it.
@@ -197,19 +203,21 @@ pub fn icon_button(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool
     let resp = named(resp, name)
         .on_hover_text(name)
         .on_hover_cursor(if enabled { egui::CursorIcon::PointingHand } else { egui::CursorIcon::NotAllowed });
-    let h = if enabled { theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12) } else { 0.0 };
+    let h = if enabled { theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), super::motion::DUR_MICRO) } else { 0.0 };
     let pressed = enabled && resp.is_pointer_button_down_on();
-    let press_offset = if pressed { vec2(1.2, 1.2) } else { vec2(0.0, 0.0) };
-    let shadow_offset = if pressed { vec2(0.5, 0.5) } else { vec2(1.8 + 0.6 * h, 1.8 + 0.6 * h) };
+    let (press_offset, shadow_offset) = super::motion::press_offset(
+        ui.ctx(),
+        resp.id,
+        pressed,
+        vec2(1.8 + 0.6 * h, 1.8 + 0.6 * h),
+        vec2(1.2, 1.2),
+    );
     let draw_center = rect.center() + press_offset;
 
-    let fill = if active {
-        theme::nuvia::DREAM_LILAC
-    } else if h > 0.0 {
-        if theme::light() { theme::nuvia::SURFACE_MUTED } else { Color32::from_rgb(42, 38, 54) }
-    } else {
-        theme::surface_fill()
-    };
+    let idle_fill = theme::surface_fill();
+    let hover_fill = if theme::light() { theme::nuvia::SURFACE_MUTED } else { Color32::from_rgb(42, 38, 54) };
+    let base_fill = theme::lerp_color(idle_fill, hover_fill, h);
+    let fill = super::motion::hover_tint(ui.ctx(), resp.id.with("act"), active, base_fill, theme::nuvia::DREAM_LILAC, super::motion::DUR_MICRO);
     let fade = if enabled { 1.0 } else { 0.45 };
 
     theme::nuvia::paint_circle(
@@ -222,11 +230,18 @@ pub fn icon_button(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool
         shadow_offset,
         theme::with_alpha(theme::nuvia::INK, fade),
     );
-    if resp.has_focus() {
-        theme::focus_ring(ui.painter(), Rect::from_center_size(draw_center, Vec2::splat(d - 2.0)), d / 2.0);
-    }
+    super::motion::focus_ring_fade(
+        ui.ctx(),
+        resp.id,
+        ui.painter(),
+        Rect::from_center_size(draw_center, Vec2::splat(d - 2.0)),
+        d / 2.0,
+        resp.has_focus(),
+        false,
+    );
 
-    let color = if active { theme::nuvia::INK } else { theme::text() };
+    let act_t = theme::anim_bool(ui.ctx(), resp.id.with("act_fg"), active, super::motion::DUR_MICRO);
+    let color = theme::lerp_color(theme::text(), theme::nuvia::INK, act_t);
     icon_at(ui, draw_center, glyph, size, theme::with_alpha(color, fade));
     resp
 }
@@ -239,23 +254,25 @@ pub fn squircle_icon_button(ui: &mut Ui, glyph: char, size: f32, name: &str, act
     let resp = named(resp, name)
         .on_hover_text(name)
         .on_hover_cursor(if enabled { egui::CursorIcon::PointingHand } else { egui::CursorIcon::NotAllowed });
-    let h = if enabled { theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12) } else { 0.0 };
+    let h = if enabled { theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), super::motion::DUR_MICRO) } else { 0.0 };
     let pressed = enabled && resp.is_pointer_button_down_on();
-    let press_offset = if pressed { vec2(1.2, 1.2) } else { Vec2::ZERO };
-    let shadow_offset = if pressed { vec2(0.5, 0.5) } else { vec2(1.8 + 0.6 * h, 1.8 + 0.6 * h) };
+    let (press_offset, shadow_offset) = super::motion::press_offset(
+        ui.ctx(),
+        resp.id,
+        pressed,
+        vec2(1.8 + 0.6 * h, 1.8 + 0.6 * h),
+        vec2(1.2, 1.2),
+    );
     let draw_rect = rect.translate(press_offset);
 
     let dark = theme::is_dark();
     let bg = if dark { theme::nuvia::SURFACE_DARK } else { theme::nuvia::SURFACE };
     let hover_bg = if dark { Color32::from_rgb(52, 48, 68) } else { Color32::from_rgb(235, 230, 255) };
+    let base_fill = theme::lerp_color(bg, hover_bg, h);
     let fill = if let Some(t) = tint {
         t
-    } else if active {
-        theme::nuvia::DREAM_LILAC
-    } else if h > 0.0 {
-        theme::lerp_color(bg, hover_bg, h)
     } else {
-        bg
+        super::motion::hover_tint(ui.ctx(), resp.id.with("act"), active, base_fill, theme::nuvia::DREAM_LILAC, super::motion::DUR_MICRO)
     };
 
     theme::nuvia::paint_card(
@@ -268,11 +285,10 @@ pub fn squircle_icon_button(ui: &mut Ui, glyph: char, size: f32, name: &str, act
         shadow_offset,
         theme::nuvia::INK,
     );
-    if resp.has_focus() {
-        theme::focus_ring(ui.painter(), draw_rect, 8.0);
-    }
+    super::motion::focus_ring_fade(ui.ctx(), resp.id, ui.painter(), draw_rect, 8.0, resp.has_focus(), false);
 
-    let color = if tint.is_some() || active { theme::nuvia::INK } else { theme::text() };
+    let act_t = if tint.is_some() { 1.0 } else { theme::anim_bool(ui.ctx(), resp.id.with("act_fg"), active, super::motion::DUR_MICRO) };
+    let color = theme::lerp_color(theme::text(), theme::nuvia::INK, act_t);
     icon_at(ui, draw_rect.center(), glyph, size, color);
     resp
 }
@@ -287,13 +303,13 @@ pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Res
         .on_hover_cursor(if enabled { egui::CursorIcon::PointingHand } else { egui::CursorIcon::NotAllowed });
     let h = if enabled { theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15) } else { 0.0 };
     let pressed = enabled && resp.is_pointer_button_down_on();
-
-    let press_offset = if pressed { vec2(1.8, 1.8) } else { vec2(0.0, 0.0) };
-    let shadow_offset = if pressed {
-        vec2(0.6, 0.6)
-    } else {
-        vec2(2.5 + 0.8 * h, 2.5 + 0.8 * h)
-    };
+    let (press_offset, shadow_offset) = super::motion::press_offset(
+        ui.ctx(),
+        resp.id,
+        pressed,
+        vec2(2.5 + 0.8 * h, 2.5 + 0.8 * h),
+        vec2(1.8, 1.8),
+    );
     let draw_rect = rect.translate(press_offset);
 
     let (fill, fg) = if primary {
@@ -314,9 +330,15 @@ pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Res
         shadow_offset,
         theme::with_alpha(theme::nuvia::INK, fade),
     );
-    if resp.has_focus() {
-        theme::focus_ring(ui.painter(), draw_rect, draw_rect.height() / 2.0);
-    }
+    super::motion::focus_ring_fade(
+        ui.ctx(),
+        resp.id,
+        ui.painter(),
+        draw_rect,
+        draw_rect.height() / 2.0,
+        resp.has_focus(),
+        false,
+    );
 
     let fg = theme::with_alpha(fg, fade);
     let mut x = draw_rect.left() + 18.0;
@@ -336,13 +358,13 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
     let pressed = resp.is_pointer_button_down_on();
-
-    let press_offset = if pressed { vec2(1.4, 1.4) } else { vec2(0.0, 0.0) };
-    let shadow_offset = if pressed {
-        vec2(0.5, 0.5)
-    } else {
-        vec2(1.8 + 0.7 * h, 1.8 + 0.7 * h)
-    };
+    let (press_offset, shadow_offset) = super::motion::press_offset(
+        ui.ctx(),
+        resp.id,
+        pressed,
+        vec2(1.8 + 0.7 * h, 1.8 + 0.7 * h),
+        vec2(1.4, 1.4),
+    );
     let draw_rect = rect.translate(press_offset);
 
     let on_fill = theme::nuvia::DREAM_LILAC;
@@ -354,15 +376,21 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
         draw_rect,
         fill,
         theme::nuvia::INK,
-        if selected { 1.8 } else { 1.4 },
+        1.4 + 0.4 * s,
         shadow_offset,
         theme::nuvia::INK,
     );
-    if resp.has_focus() {
-        theme::focus_ring(ui.painter(), draw_rect, draw_rect.height() / 2.0);
-    }
+    super::motion::focus_ring_fade(
+        ui.ctx(),
+        resp.id,
+        ui.painter(),
+        draw_rect,
+        draw_rect.height() / 2.0,
+        resp.has_focus(),
+        false,
+    );
 
-    let fg = if s > 0.5 { theme::nuvia::INK } else { theme::text() };
+    let fg = theme::lerp_color(theme::text(), theme::nuvia::INK, s);
     ui.painter().galley(draw_rect.center() - text.size() / 2.0, text, fg);
     resp
 }
@@ -623,19 +651,33 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, acts: &mut Vec<Actio
         let p = ui.interact(prect, resp.id.with("play"), Sense::click());
         let playing = active == Some(true);
         let p = named(p, &format!("{} {}", if playing { "Pause" } else { "Play" }, c.title)).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let ph = theme::anim_bool(ui.ctx(), p.id.with("h"), p.hovered(), 0.12);
+        let ph = theme::anim_bool(ui.ctx(), p.id.with("h"), p.hovered(), super::motion::DUR_MICRO);
+        let (p_off, p_shadow) = super::motion::press_offset(
+            ui.ctx(),
+            p.id,
+            p.is_pointer_button_down_on(),
+            vec2(2.5, 2.5),
+            vec2(1.4, 1.4),
+        );
+        let draw_center = center + p_off;
 
         theme::nuvia::paint_circle(
             ui.painter(),
-            center,
+            draw_center,
             21.0 + 1.5 * ph,
-            theme::nuvia::LIME_BLOOM,
-            theme::nuvia::INK,
+            theme::with_alpha(theme::nuvia::LIME_BLOOM, h),
+            theme::with_alpha(theme::nuvia::INK, h),
             2.0,
-            vec2(2.5, 2.5),
-            theme::nuvia::INK,
+            p_shadow,
+            theme::with_alpha(theme::nuvia::INK, h),
         );
-        play_pause_glyph(ui, center, 10.0, theme::nuvia::INK, playing);
+        let morph = theme::anim_bool(ui.ctx(), p.id.with("morph"), playing, super::motion::DUR_MICRO);
+        if morph < 0.99 {
+            play_triangle(ui, draw_center + vec2(1.0, 0.0), 10.0, theme::with_alpha(theme::nuvia::INK, h * (1.0 - morph)));
+        }
+        if morph > 0.01 {
+            pause_bars(ui, draw_center, 10.0, theme::with_alpha(theme::nuvia::INK, h * morph));
+        }
         play_hit = p.clicked();
     }
     let tcolor = theme::text();
@@ -649,9 +691,7 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, acts: &mut Vec<Actio
         ui.interact(sub_r, resp.id.with("subtip"), Sense::hover()).on_hover_text(&c.subtitle);
     }
     let resp = if title_elided { resp.on_hover_text(&c.title) } else { resp };
-    if resp.has_focus() {
-        theme::focus_ring(ui.painter(), img, radius);
-    }
+    super::motion::focus_ring_fade(ui.ctx(), resp.id, ui.painter(), img, radius, resp.has_focus(), false);
     let more_sz = if super::shell::is_mobile(ui.ctx()) { 40.0 } else { 30.0 };
     let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(more_sz));
     let more = more_button(ui, more_rect, resp.id.with("more"), "Options");
@@ -697,13 +737,13 @@ fn more_button(ui: &mut Ui, rect: Rect, id: egui::Id, label: &str) -> Response {
     let response = named(ui.interact(rect, id, Sense::click()), label)
         .on_hover_text(label)
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response)) {
-        ui.painter().rect_filled(rect, 7.0, theme::glass(0.16));
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+    let h = theme::anim_bool(ui.ctx(), id.with("h"), response.hovered() || open, super::motion::DUR_MICRO);
+    if h > 0.01 {
+        ui.painter().rect_filled(rect, 7.0, theme::glass(0.16 * h));
     }
-    if response.has_focus() {
-        theme::focus_ring(ui.painter(), rect, 7.0);
-    }
-    let color = if response.hovered() { theme::text() } else { theme::text_dim() };
+    super::motion::focus_ring_fade(ui.ctx(), id, ui.painter(), rect, 7.0, response.has_focus(), false);
+    let color = theme::lerp_color(theme::text_dim(), theme::text(), h);
     icon_at(ui, rect.center(), icon::ELLIPSIS_VERTICAL, 18.0, color);
     response
 }
@@ -711,10 +751,11 @@ fn more_button(ui: &mut Ui, rect: Rect, id: egui::Id, label: &str) -> Response {
 fn menu_row(ui: &mut Ui, label: &str, draw: impl FnOnce(&Ui, Pos2, Color32)) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 7.0, theme::glass(0.12));
+    let h = theme::anim_bool(ui.ctx(), response.id.with("h"), response.hovered(), super::motion::DUR_MICRO);
+    if h > 0.01 {
+        ui.painter().rect_filled(rect, 7.0, theme::glass(0.12 * h));
     }
-    let color = if response.hovered() { theme::text() } else { theme::text_dim() };
+    let color = theme::lerp_color(theme::text_dim(), theme::text(), h);
     draw(ui, pos2(rect.right() - 19.0, rect.center().y), color);
     ui.painter().text(pos2(rect.left() + 12.0, rect.center().y), Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
     if response.clicked() { ui.close(); }
@@ -755,6 +796,16 @@ pub fn song_menu(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, act
     }
     if menu_action(ui, Some(icon::RADIO), "Start radio") {
         acts.push(Action::Radio(t.clone()));
+    }
+    ui.separator();
+    let cf_secs = ui.ctx().data(|d| d.get_temp::<u32>(egui::Id::new("crossfade_active_secs")).unwrap_or(0));
+    let cf_label = if cf_secs > 0 {
+        format!("Crossfade: On ({cf_secs}s)")
+    } else {
+        "Crossfade: Off".to_owned()
+    };
+    if menu_action(ui, Some(icon::SHUFFLE), &cf_label) {
+        acts.push(Action::ToggleCrossfade);
     }
     ui.add_space(3.0);
 }
@@ -942,28 +993,35 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let hit_rect = Rect::from_min_max(pos2(hit_left, rect.top()), pos2(rect.right() - 42.0, rect.bottom()));
     let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &t.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), base.id.with("h"), base.contains_pointer(), 0.15);
-    if h > 0.0 || o.current {
-        let fill = if o.current {
-            theme::nuvia::DREAM_LILAC
-        } else if theme::light() {
-            theme::nuvia::SURFACE_MUTED
-        } else {
-            Color32::from_rgb(38, 35, 48)
-        };
+    let cur_t = theme::anim_bool(ui.ctx(), base.id.with("cur"), o.current, super::motion::DUR_COMPONENT);
+    if h > 0.01 || cur_t > 0.01 {
+        let hover_fill = if theme::light() { theme::nuvia::SURFACE_MUTED } else { Color32::from_rgb(38, 35, 48) };
+        let fill = theme::lerp_color(hover_fill.gamma_multiply(h), theme::nuvia::DREAM_LILAC, cur_t);
         let r = 12.0;
-        let shadow = if o.current { vec2(2.0, 2.0) } else { vec2(1.5 * h, 1.5 * h) };
-        theme::nuvia::paint_card(ui.painter(), rect, r, fill, theme::nuvia::INK, if o.current { 1.8 } else { 1.2 }, shadow, theme::nuvia::INK);
+        let shadow = vec2(1.5 * h + 0.5 * cur_t, 1.5 * h + 0.5 * cur_t);
+        let stroke_a = h.max(cur_t);
+        theme::nuvia::paint_card(
+            ui.painter(),
+            rect,
+            r,
+            fill,
+            theme::with_alpha(theme::nuvia::INK, stroke_a),
+            1.2 + 0.6 * cur_t,
+            shadow,
+            theme::with_alpha(theme::nuvia::INK, stroke_a),
+        );
     }
     // While selecting, the cover only shows the song (clicks pick) and picked rows are tinted.
     let h = if o.selected.is_some() { 0.0 } else { h };
-    if o.selected == Some(true) {
-        ui.painter().rect_filled(rect, 10.0, theme::with_alpha(theme::nuvia::LIME_BLOOM, 0.25));
-        ui.painter().rect_stroke(rect, 10.0, egui::Stroke::new(1.4, theme::nuvia::INK), egui::StrokeKind::Inside);
+    let sel_t = theme::anim_bool(ui.ctx(), base.id.with("sel"), o.selected == Some(true), super::motion::DUR_MICRO);
+    if sel_t > 0.01 {
+        ui.painter().rect_filled(rect, 10.0, theme::with_alpha(theme::nuvia::LIME_BLOOM, 0.25 * sel_t));
+        ui.painter().rect_stroke(rect, 10.0, egui::Stroke::new(1.4, theme::with_alpha(theme::nuvia::INK, sel_t)), egui::StrokeKind::Inside);
     }
     if o.pick {
-        let p = theme::anim_bool(ui.ctx(), base.id.with("p"), resp.hovered(), 0.12);
-        if p > 0.0 {
-            ui.painter().rect_stroke(rect, 10.0, egui::Stroke::new(1.5, theme::nuvia::INK), egui::StrokeKind::Inside);
+        let p = theme::anim_bool(ui.ctx(), base.id.with("p"), resp.hovered(), super::motion::DUR_MICRO);
+        if p > 0.01 {
+            ui.painter().rect_stroke(rect, 10.0, egui::Stroke::new(1.5, theme::with_alpha(theme::nuvia::INK, p)), egui::StrokeKind::Inside);
         }
     }
     let mut x = rect.left() + 10.0;
@@ -976,10 +1034,13 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         let slot = Rect::from_center_size(pos2(x + 12.0, cy), vec2(24.0, 24.0));
         if o.current {
             equalizer(ui, slot.shrink(4.0), o.time, o.playing, theme::nuvia::INK);
-        } else if h > 0.5 {
-            play_triangle(ui, slot.center(), 6.0, theme::text());
         } else {
-            ui.painter().text(slot.center(), Align2::CENTER_CENTER, n.to_string(), theme::regular(14.0), theme::text_dim());
+            if h < 0.99 {
+                ui.painter().text(slot.center(), Align2::CENTER_CENTER, n.to_string(), theme::regular(14.0), theme::with_alpha(theme::text_dim(), 1.0 - h));
+            }
+            if h > 0.01 {
+                play_triangle(ui, slot.center(), 6.0, theme::with_alpha(theme::text(), h));
+            }
         }
         x += 36.0;
     } else {
@@ -1055,8 +1116,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         if let Some(id) = &album.id {
             let r = named(ui.interact(ar, resp.id.with("album"), Sense::click()), &album.name);
             let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if r.hovered() {
-                ui.painter().hline(ar.x_range(), ar.bottom() - 1.0, egui::Stroke::new(1.0, meta_col));
+            let ah = theme::anim_bool(ui.ctx(), r.id.with("ah"), r.hovered(), super::motion::DUR_MICRO);
+            if ah > 0.01 {
+                ui.painter().hline(ar.x_range(), ar.bottom() - 1.0, egui::Stroke::new(1.0, theme::with_alpha(meta_col, ah)));
             }
             if r.clicked() {
                 acts.push(Action::Open(Target::Album(id.clone())));
@@ -1066,9 +1128,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     if !is_mob && let Some(d) = t.duration {
         ui.painter().text(pos2(right, cy), Align2::RIGHT_CENTER, super::fmt_time(d), theme::regular(13.0), meta_col);
     }
-    if resp.has_focus() {
-        theme::focus_ring(ui.painter(), rect, 12.0);
-    }
+    super::motion::focus_ring_fade(ui.ctx(), resp.id, ui.painter(), rect, 12.0, resp.has_focus(), false);
     let more_sz = if is_mob { vec2(42.0, 44.0) } else { Vec2::splat(30.0) };
     let more_rect = Rect::from_center_size(pos2(if is_mob { rect.right() - 18.0 } else { rect.right() - 20.0 }, cy), more_sz);
     let more = more_button(ui, more_rect, base.id.with("more"), "Song options");
@@ -1079,13 +1139,17 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
 }
 
 /// An 18 px tick box centred on `c`, white like a primary pill when ticked.
-fn checkbox(ui: &Ui, c: Pos2, on: bool) {
+pub fn checkbox(ui: &Ui, c: Pos2, on: bool) {
     let r = Rect::from_center_size(c, Vec2::splat(18.0));
-    if on {
-        ui.painter().rect_filled(r, 5.0, theme::text());
-        icon_at(ui, c, icon::CHECK, 13.0, theme::on_text());
-    } else {
-        ui.painter().rect_stroke(r, 5.0, egui::Stroke::new(1.5, theme::text_dim()), egui::StrokeKind::Inside);
+    let id = ("cb", c.x.round() as i32, c.y.round() as i32);
+    let t = theme::anim_bool(ui.ctx(), id, on, super::motion::DUR_MICRO);
+    if t > 0.01 {
+        ui.painter().rect_filled(r, 5.0, theme::with_alpha(theme::text(), t));
+        let pop_s = super::motion::pop(ui.ctx(), id, on);
+        icon_at(ui, c, icon::CHECK, 13.0 * pop_s, theme::with_alpha(theme::on_text(), t));
+    }
+    if t < 0.99 {
+        ui.painter().rect_stroke(r, 5.0, egui::Stroke::new(1.5, theme::with_alpha(theme::text_dim(), 1.0 - t)), egui::StrokeKind::Inside);
     }
 }
 

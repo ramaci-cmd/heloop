@@ -24,3 +24,5 @@ out.log
 screenshots/
 graphify-out/
 .repo-map/
+tools/outro_probe/target/
+tools/outro_probe/out/*.wav

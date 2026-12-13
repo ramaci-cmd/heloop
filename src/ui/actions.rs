@@ -44,6 +44,12 @@ impl App {
                 self.play_list_filling(tracks, i, fill);
             }
             Action::TogglePlay => self.toggle(),
+            Action::PlayAt(track, pos_secs) => {
+                self.queue_source = None;
+                self.queue.replace(vec![track], 0, None);
+                self.recoveries = 0;
+                self.play_current_at(Duration::from_secs(pos_secs as u64), true);
+            }
             Action::TransferPick(t) => transfer::use_pick(self, t),
             // Kept already: at once. A playlist that isn't starts with its first page.
             Action::PlayCollection(Target::Album(id) | Target::Playlist(id), shuffle) if self.opened(&id).is_some() => self.play_opened(id, shuffle),
@@ -60,7 +66,12 @@ impl App {
                 self.play_list(vec![t.clone()], 0);
                 if !self.radio_pending {
                     self.radio_pending = true;
-                    self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id });
+                    let song_of = if crate::backend::is_spotify_id(&t.id) {
+                        Some(t.clone())
+                    } else {
+                        self.song_of(&t)
+                    };
+                    self.backend.request(Req::Radio { song_of, seed: t.id });
                 }
             }
             Action::Open(Target::Album(id)) => self.go(Page::Album(id)),
@@ -80,6 +91,8 @@ impl App {
                 self.toast("Added to queue");
                 if start {
                     self.play_current();
+                } else {
+                    self.prefetch_next();
                 }
             }
             Action::Go(p) => self.go(p),
@@ -88,12 +101,16 @@ impl App {
                 self.queue.index = Some(i);
                 self.play_current();
             }
-            Action::QueueRemove(i) => self.queue.remove(i),
+            Action::QueueRemove(i) => {
+                self.queue.remove(i);
+                self.prefetch_next();
+            }
             Action::QueueMove(from, to) => {
                 if self.queue.move_track(from, to) {
                     self.prefetch_next();
                 }
             }
+            Action::ToggleCrossfade => self.toggle_crossfade(),
             Action::ViewQueue => {
                 if self.np_open {
                     self.np_tab = NpTab::UpNext;
@@ -260,6 +277,7 @@ impl App {
                 k(egui::Key::L),
                 k(egui::Key::Q),
                 k(egui::Key::F),
+                i.modifiers.command && i.key_pressed(egui::Key::F),
                 i.key_pressed(egui::Key::Escape),
                 i.key_pressed(egui::Key::BrowserBack),
                 ctrl(egui::Key::ArrowUp),
@@ -268,7 +286,10 @@ impl App {
                 i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::M, pressed: true, repeat: false, modifiers, .. } if modifiers.ctrl)),
             )
         });
-        let (space, back, fwd, next, prev, lyr, queue, full, esc, android_back, vol_up, vol_down, mini) = i;
+        let (space, back, fwd, next, prev, lyr, queue, full, cmd_f, esc, android_back, vol_up, vol_down, mini) = i;
+        if cmd_f && self.page == Page::Settings && !self.np_open && self.dialog.is_none() && self.notes_dialog.is_none() {
+            self.settings.search_focus_req = true;
+        }
         if mini {
             self.actions.push(Action::Mini(!self.mini.target()));
         }
@@ -308,6 +329,9 @@ impl App {
                     self.notes_dialog = None;
                 }
                 // Modals handle Escape in their own draw pass.
+            } else if self.page == Page::Settings && !self.settings.search.is_empty() {
+                self.settings.search.clear();
+                self.settings.search_sel = None;
             } else if self.search_focused && !self.suggestions.1.is_empty() {
                 self.search_focused = false;
                 self.suggestions = Default::default();

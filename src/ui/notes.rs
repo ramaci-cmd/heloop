@@ -170,7 +170,12 @@ fn hline(ui: &mut Ui) {
 }
 
 pub fn github_link(ui: &mut Ui) {
-    ui.hyperlink_to(egui::RichText::new("Full release notes on GitHub").font(theme::regular(13.0)).color(if theme::light() { Color32::from_rgb(0, 102, 204) } else { Color32::from_rgb(62, 166, 255) }), crate::update::RELEASES);
+    let base = if theme::light() { Color32::from_rgb(0, 102, 204) } else { Color32::from_rgb(62, 166, 255) };
+    let r = ui.hyperlink_to(egui::RichText::new("Full release notes on GitHub").font(theme::regular(13.0)).color(base), crate::update::RELEASES);
+    let h = theme::anim_bool(ui.ctx(), r.id.with("h"), r.hovered(), super::motion::DUR_MICRO);
+    if h > 0.01 {
+        ui.painter().hline(r.rect.x_range(), r.rect.bottom() - 1.0, egui::Stroke::new(1.0, theme::with_alpha(base, h)));
+    }
 }
 
 /// What the notes dialog shows: a downloaded update (with Restart), or a version's notes.
@@ -181,11 +186,16 @@ pub struct NotesDialog {
 }
 
 pub fn dialog(app: &mut App, ctx: &egui::Context) {
-    let Some(d) = app.notes_dialog.clone() else { return };
+    let Some(d) = app.notes_dialog.clone() else {
+        let _ = super::motion::modal_in_out(ctx, "release-notes", false);
+        return;
+    };
     let body = app.updater.as_ref().and_then(|u| u.notes(&d.version));
     let (mut close, mut restart) = (false, false);
     let accent = app.accent_color();
-    let modal = egui::Modal::new(egui::Id::unique("release-notes")).frame(surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+    let m = super::motion::modal_in_out(ctx, "release-notes", true);
+    let modal = egui::Modal::new(egui::Id::unique("release-notes")).frame(surface()).backdrop_color(theme::shade(super::motion::MODAL_BACKDROP_ALPHA * m)).show(ctx, |ui| {
+        ui.multiply_opacity(m);
         let w = 540.0_f32.min(ctx.content_rect().width() - 48.0);
         ui.set_width(w);
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -210,7 +220,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
         });
         hline(ui);
         let max_h = (ctx.content_rect().height() - 330.0).clamp(160.0, 460.0);
-        egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+        egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).animated(!theme::reduced_motion()).show(ui, |ui| {
             egui::Frame::new().inner_margin(Margin { left: 28, right: 28, top: 18, bottom: 18 }).show(ui, |ui| {
                 match &body {
                     Some(md) => show(ui, &parse(md), 14.0),
@@ -259,12 +269,15 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
     }
     let screen = ctx.content_rect();
     let at = egui::pos2(screen.right() - 24.0, screen.bottom() - app.bar_height() - 20.0);
-    let t = theme::anim_bool(ctx, "whats-new-in", true, 0.35);
+    let close_id = egui::Id::unique("whats-new-closing");
+    let closing = ctx.data(|d| d.get_temp::<bool>(close_id).unwrap_or(false));
+    let t = theme::anim_bool(ctx, "whats-new-in", !closing, 0.28);
     let (mut dismiss, mut all) = (false, false);
+    let y_off = if theme::reduced_motion() { 0.0 } else { 16.0 * (1.0 - t) };
     egui::Area::new(egui::Id::unique("whats-new"))
         .order(egui::Order::Foreground)
         .pivot(egui::Align2::RIGHT_BOTTOM)
-        .fixed_pos(at + vec2(0.0, 16.0 * (1.0 - t)))
+        .fixed_pos(at + vec2(0.0, y_off))
         .show(ctx, |ui| {
             ui.multiply_opacity(t);
             surface().corner_radius(14).inner_margin(Margin { left: 18, right: 12, top: 14, bottom: 16 }).show(ui, |ui| {
@@ -311,6 +324,10 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
         app.notes_dialog = Some(NotesDialog { version: version.clone(), ready: false });
     }
     if all || dismiss {
+        ctx.data_mut(|d| d.insert_temp(close_id, true));
+    }
+    if closing && t <= 0.02 {
+        ctx.data_mut(|d| d.remove::<bool>(close_id));
         app.whats_new = None;
     }
 }

@@ -31,6 +31,9 @@ const MAX_REFRESHES: u32 = 2;
 /// actually opens it, so initial playback starts from RAM in milliseconds without
 /// pulling an entire Hi-Res FLAC before it is played.
 const HEAD_BLOCKS: usize = 4;
+/// Lossless/Hi-Res streams need a larger RAM head (4 MB: ~12-30 s of FLAC) so a
+/// crossfade or gapless handoff never stalls waiting for the next block.
+const HIRES_HEAD_BLOCKS: usize = 16;
 /// Files larger than this (about 20 minutes at 256 kbps: long mixes, whole albums in
 /// one video) aren't kept whole. Each reader keeps a window around where it reads,
 /// `AHEAD` blocks forward (about 5 minutes at 256 kbps) and `BEHIND` back; the rest is dropped and
@@ -130,11 +133,20 @@ impl Shared {
             || matches!(self.format, Format::File { hint, .. } if matches!(hint, "flac" | "alac" | "wav" | "aiff"))
     }
 
+    pub fn is_atmos(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.atmos)
+            || matches!(self.format, Format::Pcm { channels, .. } if channels > 2)
+    }
+
     /// A buffer for `total` bytes. `head_only` (a prefetch) fetches just the start until
     /// a reader opens it.
     pub fn new(total: u64, duration_ms: u64, loudness_db: Option<f32>, format: Format, info: Option<crate::hires::Info>, head_only: bool) -> Arc<Self> {
         let n = total.div_ceil(BLOCK) as usize;
-        let limit = if head_only { HEAD_BLOCKS.min(n) } else { n };
+        let lossless = info.as_ref().is_some_and(|i| i.lossless() || i.atmos)
+            || matches!(format, Format::Pcm { .. })
+            || matches!(format, Format::File { hint, .. } if matches!(hint, "flac" | "alac" | "wav" | "aiff"));
+        let head = if lossless { HIRES_HEAD_BLOCKS } else { HEAD_BLOCKS };
+        let limit = if head_only { head.min(n) } else { n };
         Arc::new(Self {
             inner: Mutex::new(Inner {
                 blocks: vec![None; n],
@@ -199,6 +211,19 @@ impl Shared {
     /// Every block is in memory: readers never wait and the buffer can be replayed.
     pub fn is_complete(&self) -> bool {
         self.inner.lock().unwrap().blocks.iter().all(Option::is_some)
+    }
+
+    /// Bytes already present in RAM contiguously from byte 0, without waiting or fetching.
+    pub fn contiguous_head_bytes(&self) -> u64 {
+        let inner = self.inner.lock().unwrap();
+        let mut bytes = 0u64;
+        for b in &inner.blocks {
+            match b {
+                Some(chunk) => bytes += chunk.len() as u64,
+                None => break,
+            }
+        }
+        bytes.min(self.total)
     }
 
     /// Wait until the download stops, however it ends.
@@ -559,6 +584,8 @@ pub struct StreamReader {
     block: usize,
     /// Standby pre-decode reader: reads container headers without lifting `head_only` limit.
     standby: bool,
+    /// Analysis-only reader: reads blocks already in RAM and returns EOF on missing blocks.
+    cached_only: bool,
 }
 
 impl StreamReader {
@@ -574,7 +601,7 @@ impl StreamReader {
             inner.wants.push((id, 0));
         }
         shared.changed.notify_waiters();
-        Self { shared, pos: 0, id, block: 0, standby }
+        Self { shared, pos: 0, id, block: 0, standby, cached_only: false }
     }
 
     pub fn new(shared: Arc<Shared>) -> Self {
@@ -584,10 +611,17 @@ impl StreamReader {
     pub fn new_standby(shared: Arc<Shared>) -> Self {
         Self::open(shared, true)
     }
+
+    pub fn new_cached(shared: Arc<Shared>) -> Self {
+        Self { shared, pos: 0, id: 0, block: 0, standby: false, cached_only: true }
+    }
 }
 
 impl Drop for StreamReader {
     fn drop(&mut self) {
+        if self.cached_only {
+            return;
+        }
         let mut inner = self.shared.inner.lock().unwrap();
         inner.readers -= 1;
         inner.wants.retain(|&(id, _)| id != self.id);
@@ -606,6 +640,19 @@ impl Read for StreamReader {
         }
         let idx = (self.pos / BLOCK) as usize;
         let mut inner = self.shared.inner.lock().unwrap();
+        if self.cached_only {
+            let Some(block) = inner.blocks.get(idx).and_then(Option::as_ref) else {
+                return Ok(0);
+            };
+            let off = (self.pos - idx as u64 * BLOCK) as usize;
+            if off >= block.len() {
+                return Ok(0);
+            }
+            let n = out.len().min(block.len() - off);
+            out[..n].copy_from_slice(&block[off..off + n]);
+            self.pos += n as u64;
+            return Ok(n);
+        }
         inner.want = idx;
         if idx != self.block {
             self.block = idx;
@@ -666,6 +713,47 @@ pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecod
 /// `head_only` byte limit until playback actually promotes the stream.
 pub fn decoder_standby(shared: Arc<Shared>) -> anyhow::Result<TrackDecoder> {
     decoder_with(shared, false, true)
+}
+
+/// Open a non-blocking decoder over bytes already buffered in RAM.
+/// Never blocks on network downloads and never promotes or cancels `shared`.
+pub fn decoder_cached(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecoder> {
+    if seekable && !shared.is_complete() {
+        anyhow::bail!("stream buffer is not complete in RAM for seekable cached analysis");
+    }
+    let avail = if seekable { shared.total } else { shared.contiguous_head_bytes() };
+    anyhow::ensure!(avail > 0, "no buffered audio bytes in RAM");
+    let reader = StreamReader::new_cached(shared.clone());
+    match shared.format {
+        Format::Opus => {
+            let duration_ms = shared.duration_ms;
+            Ok(TrackDecoder::Opus(Box::new(crate::opus::OpusSource::new(reader, avail, duration_ms)?)))
+        }
+        Format::Pcm { rate, channels } => Ok(TrackDecoder::Pcm(PcmSource::from_reader(reader, shared.duration_ms, rate, channels))),
+        Format::Aac => {
+            let builder = rodio::Decoder::builder()
+                .with_data(reader)
+                .with_byte_len(avail)
+                .with_seekable(seekable)
+                .with_mime_type("audio/mp4")
+                .with_hint("m4a");
+            Ok(TrackDecoder::Rodio(builder.build()?))
+        }
+        Format::File { ref hint, ref mime } => {
+            let hint = *hint;
+            let mime = mime.clone();
+            let builder = rodio::Decoder::builder()
+                .with_data(reader)
+                .with_byte_len(avail)
+                .with_seekable(seekable)
+                .with_hint(hint);
+            let builder = match mime.as_deref() {
+                Some(mime) => builder.with_mime_type(mime),
+                None => builder,
+            };
+            Ok(TrackDecoder::Rodio(builder.build()?))
+        }
+    }
 }
 
 fn decoder_with(shared: Arc<Shared>, seekable: bool, standby: bool) -> anyhow::Result<TrackDecoder> {
