@@ -19,11 +19,7 @@
   </p>
 </div>
 
-> heloop is an independent, unofficial app. It is not affiliated with or endorsed by YouTube, Google, or Apple.
-
-## Why the name heloop?
-
-heloop is a playful parody of a familiar subscription music app. The name pokes fun at subscriptions that seem to keep getting more expensive, while the artwork reflects our reaction to a recent icon redesign that some listeners say they preferred in its earlier form. It's our creative take on the subject, not an official product or a statement on behalf of every listener.
+> heloop is an independent, unofficial app. It is not affiliated with or endorsed by YouTube, Google, Spotify, or Apple.
 
 ## A look around
 
@@ -36,13 +32,13 @@ heloop is a playful parody of a familiar subscription music app. The name pokes 
 | --- | --- |
 | <img src="docs/readme/home.jpg" alt="heloop home view" width="100%"> | <img src="docs/readme/search.jpg" alt="heloop search view" width="100%"> |
 
-| Themes & Settings | Listen Together |
+| Themes & Settings | Artist |
 | --- | --- |
-| <img src="docs/readme/settings-themes.jpg" alt="heloop settings and themes" width="100%"> | <img src="docs/readme/listen-together.jpg" alt="heloop Listen Together session" width="100%"> |
+| <img src="docs/readme/settings-themes.jpg" alt="heloop settings and themes" width="100%"> | <img src="docs/readme/artist.jpg" alt="heloop artist page" width="100%"> |
 
-| Artist | Spotify Transfer |
+| Spotify Transfer | |
 | --- | --- |
-| <img src="docs/readme/artist.jpg" alt="heloop artist page" width="100%"> | <img src="docs/readme/spotify-transfer.jpg" alt="heloop Spotify transfer tool" width="100%"> |
+| <img src="docs/readme/spotify-transfer.jpg" alt="heloop Spotify transfer tool" width="100%"> | |
 
 </details>
 
@@ -60,9 +56,9 @@ heloop is a playful parody of a familiar subscription music app. The name pokes 
 
 - Follow time-synced lyrics, adjust their timing, and choose translation or romanization options.
 - Keep playback controls in the player, tray and system media controls.
-- Share a listening session with Listen Together, or connect Discord Rich Presence and Last.fm scrobbling.
+- Connect Discord Rich Presence (via official local desktop IPC) and Last.fm scrobbling.
 - Sign in to access supported YouTube Music recommendations, playlists, likes, history and uploads.
-- Move playlists and liked tracks from Spotify with the transfer tool.
+- Browse your Spotify library and transfer playlists or liked tracks using official Spotify OAuth.
 
 Sign-in and selected integrations may open a system web view. Features that depend on external services or add-on sources work only while those services provide a compatible response.
 
@@ -79,7 +75,7 @@ Download the current [heloop release](https://github.com/ramaci-cmd/heloop/relea
 ### Prerequisites for Windows
 
 - Rust 1.80+ from [rustup.rs](https://rustup.rs/) (default target `stable-x86_64-pc-windows-gnu` or `stable-x86_64-pc-windows-msvc`).
-- C/C++ compiler and binutils (`gcc`, `g++`, `windres` from MinGW/w64devkit or MSVC Build Tools) for compiling C dependencies like `rquickjs-sys` and resource embedding.
+- C/C++ compiler and binutils (`gcc`, `g++`, `windres` from MinGW/w64devkit or MSVC Build Tools) for resource embedding and native dependencies.
 - Microsoft Edge WebView2 runtime (pre-installed on Windows 10 and 11).
 
 ### Build Instructions
@@ -99,7 +95,7 @@ The executable is generated at `target/release/heloop.exe`. Ensure `WebView2Load
 The Windows installer script is located at `installer/heloop.iss`. To create the standalone setup wizard, compile it using [Inno Setup 6](https://jrsoftware.org/isinfo.php):
 
 ```sh
-iscc /DAppVersion=1.0.14 /DBinDir=..\target\release installer\heloop.iss
+iscc /DAppVersion=<version> /DBinDir=..\target\release installer\heloop.iss
 ```
 
 ### Diagnostic logs
