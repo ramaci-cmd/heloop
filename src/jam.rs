@@ -22,16 +22,27 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::model::Track;
 
-/// The relay. `YTM_JAM_SERVER` overrides it (e.g. `ws://127.0.0.1:8787` for `wrangler dev`).
-const SERVER: &str = "wss://ytm-rs-jam.grapedjuice.workers.dev";
+/// Self-hosted Jam relay URL, configured via `HELOOP_JAM_SERVER` (or `YTM_JAM_SERVER`).
+/// Disabled by default until a self-hosted server is configured.
+pub fn server_url() -> Option<String> {
+    std::env::var("HELOOP_JAM_SERVER")
+        .or_else(|_| std::env::var("YTM_JAM_SERVER"))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn is_configured() -> bool {
+    server_url().is_some()
+}
 
 /// Room codes: no 0/O, 1/I/L, so they survive being read out loud.
 pub const ALPHABET: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 pub const CODE_LEN: usize = 6;
 
-/// Link that opens the app (through the website) and joins the room.
+/// Deep link that opens heloop and joins the room.
 pub fn share_link(code: &str) -> String {
-    format!("https://grapedjuice.github.io/ytm-rs/jam/?c={code}")
+    format!("heloop://jam/{code}")
 }
 
 /// A fresh random room code.
@@ -319,7 +330,9 @@ impl Conn {
     }
 
     async fn session(&mut self, out: &mut mpsc::UnboundedReceiver<Out>) -> End {
-        let base = std::env::var("YTM_JAM_SERVER").unwrap_or_else(|_| SERVER.to_owned());
+        let Some(base) = server_url() else {
+            return End::Dropped("Listen together is disabled until a self-hosted Jam server is configured (HELOOP_JAM_SERVER)".into());
+        };
         let name: String = url_encode(&self.name);
         let url = format!("{}/jam/{}?create={}&name={name}&v=1", base.trim_end_matches('/'), self.code, self.create as u8);
         // Through the proxy setting, like everything else.

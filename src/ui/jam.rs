@@ -590,6 +590,14 @@ pub fn page(app: &mut App, ui: &mut Ui) {
             page_title(ui, "Listen together");
             if app.jam.active() {
                 room(app, ui);
+            } else if !crate::jam::is_configured() {
+                settings_card(ui, |ui| {
+                    ui.add_space(12.0);
+                    ui.label(RichText::new("Listen together is not published yet").font(theme::semibold(15.0)).color(theme::text()));
+                    ui.add_space(4.0);
+                    dim(ui, "This feature is kept for future self-hosted deployment. Set HELOOP_JAM_SERVER to a self-hosted relay URL to enable it.");
+                    ui.add_space(12.0);
+                });
             } else {
                 lobby(app, ui);
             }
@@ -686,7 +694,19 @@ fn room(app: &mut App, ui: &mut Ui) {
     };
     settings_card(ui, |ui| {
         ui.add_space(16.0);
-        dim(ui, if host { "Share this code or link with friends" } else { "You're in the jam" });
+        let subtitle = if app.jam.welcomed {
+            let n = app.jam.member_count().max(1);
+            if host {
+                format!("Share this code or link with friends · {n} listening")
+            } else {
+                format!("You're in the jam · {n} listening")
+            }
+        } else if host {
+            "Share this code or link with friends".to_owned()
+        } else {
+            "You're in the jam".to_owned()
+        };
+        dim(ui, &subtitle);
         ui.add_space(6.0);
         let spaced: String = code.chars().map(|c| c.to_string()).collect::<Vec<_>>().join(" ");
         ui.label(RichText::new(spaced).font(theme::bold(40.0)).color(theme::text()));

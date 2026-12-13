@@ -19,7 +19,6 @@ mod hires;
 mod images;
 mod jam;
 mod innertube;
-mod jsc;
 mod lastfm;
 mod logging;
 mod login;
@@ -84,11 +83,6 @@ fn main() -> eframe::Result {
         if flag == login::SPOTIFY_FLAG {
             logging::init_child(&data_dir(), "spotify");
             login::child_main(login::Site::Spotify, dir.into());
-            return Ok(());
-        }
-        if flag == login::DISCORD_FLAG {
-            logging::init_child(&data_dir(), "discord-login");
-            login::child_main(login::Site::Discord, dir.into());
             return Ok(());
         }
         if flag == turnstile::FLAG {

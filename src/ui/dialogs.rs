@@ -36,7 +36,6 @@ impl App {
             Dialog::ConfirmDelete { .. } => "Delete playlist",
             Dialog::Collaborate { .. } => "Collaborate",
             Dialog::PasteCookie { .. } => "Sign in with Cookie",
-            Dialog::DiscordToken { .. } => "Connect Discord with token",
         };
         // The same modal card as "Delete playlist?" and the update dialog.
         let m = super::motion::modal_in_out(ctx, "playlist-dialog", true);
@@ -113,25 +112,6 @@ impl App {
                                 self.backend.request(Req::SetCookie(cookie));
                                 done = true;
                             }
-                        }
-                        done |= cancel;
-                    }
-                    Dialog::DiscordToken { text } => {
-                        let field = secret_text_field(ui, "Discord token", text, "Paste your Discord token");
-                        if ui.memory(|m| m.focused().is_none()) { field.request_focus(); }
-                        ui.add_space(8.0);
-                        ui.add(egui::Label::new(
-                            egui::RichText::new("Used only to show what you play on your Discord profile, stored in your device credential store.")
-                                .font(theme::regular(12.5))
-                                .color(theme::text_dim()),
-                        ).wrap());
-                        ui.add_space(18.0);
-                        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        let valid = !crate::discord::clean_token(text).is_empty();
-                        let (ok, cancel) = dialog_buttons(ui, "Connect", valid, accent);
-                        if (ok || enter) && valid {
-                            self.discord_sign_in_token(text.clone());
-                            done = true;
                         }
                         done |= cancel;
                     }

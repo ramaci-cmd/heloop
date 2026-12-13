@@ -378,7 +378,6 @@ impl App {
         if self.autoplay
             && !self.radio_pending
             && !self.jam.guest()
-            && !self.backend.is_spotify_remote()
             && self.queue.fill.is_none()
             && self.queue.at_end()
             && let Some(t) = self.current().cloned()
@@ -452,7 +451,6 @@ impl App {
     fn next_transition_mode(&self, next: &Track) -> crate::audio::NextMode {
         use crate::audio::NextMode;
         if self.bit_perfect
-            || self.backend.is_spotify_remote()
             || self.jam.guest()
             || self.queue.repeat == Repeat::One
         {
@@ -474,7 +472,7 @@ impl App {
         }
         // What plays: a song version's segments are its own.
         let Some(video_id) = self.playing_id().map(str::to_owned) else { return };
-        if super::track_provider(self.backend.is_spotify_remote(), &video_id) == "spotify" {
+        if super::track_provider(&video_id) == "spotify" {
             return;
         }
         self.backend.request(Req::Segments { video_id });
@@ -517,11 +515,10 @@ impl App {
     }
 
     /// Sync whether `AudioEvent::Ending` fallback is allowed for the upcoming track pair.
-    /// Disabled when Off, Bit-Perfect, Spotify Connect, jam guest, Repeat::One, no next track,
+    /// Disabled when Off, Bit-Perfect, jam guest, Repeat::One, no next track,
     /// or consecutive album tracks (which stay gapless).
     fn sync_ending_handoff(&self) {
         let allow = !self.bit_perfect
-            && !self.backend.is_spotify_remote()
             && !self.jam.guest()
             && self.queue.repeat != Repeat::One
             && (self.automix || (self.crossfade && self.crossfade_secs > 0))
@@ -544,7 +541,6 @@ impl App {
     /// - Wait 8 s after playback starts so the active stream finishes buffering first.
     /// - Resolve and buffer the next track ~30 s before the transition point (including Hi-Res
     ///   lookups) so crossfade / gapless enters ready from RAM without waiting.
-    /// - Skipped entirely when remote Spotify Connect playback is active.
     pub(super) fn drive_prefetch(&mut self) {
         const PREFETCH_DELAY: Duration = Duration::from_secs(8);
         const DIRECT_WINDOW: Duration = Duration::from_secs(30);
@@ -569,7 +565,6 @@ impl App {
             || !self.playing()
             || self.seek_drag.is_some()
             || self.queue.index.is_none()
-            || self.backend.is_spotify_remote()
         {
             return;
         }
@@ -651,7 +646,7 @@ impl App {
 
         if elapsed >= PREFETCH_DELAY
             && let Some(t2) = self.queue.lookahead(2).cloned()
-            && super::track_provider(false, &t2.id) != "spotify"
+            && super::track_provider(&t2.id) != "spotify"
             && self.queue.lookahead(1).is_none_or(|t1| t1.id != t2.id)
             && self.warmed_for.as_ref() != Some(&(self.generation, t2.id.clone()))
         {
@@ -705,11 +700,6 @@ impl App {
             self.release_mix();
         }
         let at = clamp_seek(at, self.audio.status.duration());
-        if self.backend.is_spotify_remote() {
-            self.backend.request(Req::SpotifySeek { position_ms: at.as_millis() as u64 });
-            self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
-            return;
-        }
         if self.resume_at.is_some() {
             // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
             self.resume_at = Some(at);
@@ -734,22 +724,6 @@ impl App {
             return;
         }
         let playing = self.playing();
-        if self.backend.is_spotify_remote() {
-            if playing {
-                self.backend.request(Req::SpotifyPause);
-                self.audio.status.playing.store(false, Ordering::Relaxed);
-            } else if let Some(track) = self.current() {
-                let uri = if track.id.starts_with("spotify:track:") {
-                    track.id.clone()
-                } else {
-                    format!("spotify:track:{}", track.id)
-                };
-                let pos_ms = self.audio.status.position().as_millis() as u64;
-                self.backend.request(Req::SpotifyPlay { uri, position_ms: Some(pos_ms) });
-                self.audio.status.playing.store(true, Ordering::Relaxed);
-            }
-            return;
-        }
         // The media controls catch up in `logic` once the player has switched.
         self.audio.send(if playing { AudioCmd::Pause } else { AudioCmd::Resume });
     }

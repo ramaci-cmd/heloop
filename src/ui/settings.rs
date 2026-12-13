@@ -273,6 +273,14 @@ static SEARCH_INDEX: &[SearchEntry] = &[
         aliases: &["motion", "animasi", "gerak", "accessibility", "aksesibilitas"],
     },
     SearchEntry {
+        id: "ap_motion_covers",
+        category: Category::Appearance,
+        advanced: false,
+        name: "Motion album covers",
+        desc: "Animated album sleeves from Apple Music when available",
+        aliases: &["motion", "cover", "sleeve", "animated", "apple", "animasi"],
+    },
+    SearchEntry {
         id: "ap_sidebar",
         category: Category::Appearance,
         advanced: false,
@@ -387,6 +395,14 @@ static SEARCH_INDEX: &[SearchEntry] = &[
         aliases: &["akun", "account", "youtube", "ytm", "google", "login"],
     },
     SearchEntry {
+        id: "ac_channel",
+        category: Category::Accounts,
+        advanced: false,
+        name: "YouTube channel",
+        desc: "Switch between your Google account and brand channels",
+        aliases: &["channel", "brand", "youtube", "akun", "switch"],
+    },
+    SearchEntry {
         id: "ac_transfer",
         category: Category::Accounts,
         advanced: false,
@@ -401,14 +417,6 @@ static SEARCH_INDEX: &[SearchEntry] = &[
         name: "Discord",
         desc: "Show what you play on your Discord profile",
         aliases: &["discord", "rpc", "presence", "status", "social"],
-    },
-    SearchEntry {
-        id: "ac_discord_account",
-        category: Category::Accounts,
-        advanced: false,
-        name: "Discord account",
-        desc: "Connect, paste token, reconnect, or disconnect Discord",
-        aliases: &["discord", "token", "connect", "akun"],
     },
     SearchEntry {
         id: "ac_lastfm",
@@ -1648,6 +1656,20 @@ fn cat_appearance(app: &mut App, ui: &mut Ui, now: f64) {
             },
         );
         maybe_scroll_to(app, ui, "ap_reduce_motion", r);
+
+        divider(ui);
+
+        let hl = row_highlight(app, "ap_motion_covers", now);
+        let r = setting_row(
+            ui,
+            "Motion album covers",
+            Some("Show animated album sleeves from Apple Music when available (experimental)."),
+            RowOpts { highlight: hl, ..Default::default() },
+            |ui| {
+                toggle_pill(ui, &mut app.motion_covers, "Motion album covers");
+            },
+        );
+        maybe_scroll_to(app, ui, "ap_motion_covers", r);
     });
 
     ui.add_space(CARD_GAP);
@@ -2175,6 +2197,21 @@ fn cat_accounts(app: &mut App, ui: &mut Ui, now: f64) {
         };
         maybe_scroll_to(app, ui, "ac_ytm", r);
 
+        if ytm_signed_in && app.channels.as_ref().is_some_and(|c| !c.list.is_empty()) {
+            divider(ui);
+            let hl = row_highlight(app, "ac_channel", now);
+            let r = setting_row(
+                ui,
+                "YouTube channel",
+                Some("Choose which YouTube channel or brand account to use."),
+                RowOpts { highlight: hl, ..Default::default() },
+                |ui| {
+                    super::pages::channel_picker(app, ui);
+                },
+            );
+            maybe_scroll_to(app, ui, "ac_channel", r);
+        }
+
         divider(ui);
 
         let xfer_status = super::transfer::status_summary(app);
@@ -2249,34 +2286,17 @@ fn cat_accounts(app: &mut App, ui: &mut Ui, now: f64) {
     // Social card: Discord + Last.fm
     use crate::discord::ConnectionState;
     let mut discord_enabled = app.discord_enabled;
-    let discord_busy = app.discord_busy.load(Ordering::Relaxed);
     let discord_state = match &app.discord {
         Some(d) => d.state(),
         None => ConnectionState::Disabled,
     };
-    let discord_auth_err = match &discord_state {
-        ConnectionState::AuthError(err) => Some(err.clone()),
-        _ => None,
-    };
-    let discord_desc = if discord_busy {
-        "Sign in or scan the QR code in the Discord window that opened.".to_owned()
-    } else if let Some(user) = &app.discord_user {
-        match &discord_state {
-            ConnectionState::GatewayConnected(name) => format!("Connected as {name}. What you play shows on your Discord profile."),
-            ConnectionState::GatewayConnecting(name) => format!("Connecting to Discord as {name}..."),
-            ConnectionState::AuthError(_) => format!("Signed in as {user}, but Discord authentication expired."),
-            ConnectionState::Disabled => format!("Signed in as {user}. Turn Discord on above to show what you play."),
-            _ => format!("Signed in as {user}."),
-        }
-    } else {
-        match &discord_state {
-            ConnectionState::LocalConnected => "Connected to the Discord app on this PC. Sign in to also sync when it is closed.".to_owned(),
-            ConnectionState::LocalWaiting => "Sign in with Discord or open the Discord desktop app.".to_owned(),
-            _ => "Sign in with Discord to show what you play on your Discord profile.".to_owned(),
-        }
+    let discord_desc = match &discord_state {
+        ConnectionState::LocalConnected => "Connected to the Discord desktop app via official local IPC.",
+        ConnectionState::LocalWaiting => "Open the Discord desktop app on this PC to show what you play.",
+        ConnectionState::Unsupported => "Discord Rich Presence requires the Discord desktop app (not available on Android).",
+        ConnectionState::Disabled => "Show what you play on your Discord profile using the local Discord desktop app.",
     };
 
-    let (mut dc_connect, mut dc_paste, mut dc_disconnect) = (false, false, false);
     let lfm_busy = app.lastfm_busy.load(Ordering::Relaxed);
     let (mut lfm_connect, mut lfm_disconnect) = (false, false);
 
@@ -2284,43 +2304,14 @@ fn cat_accounts(app: &mut App, ui: &mut Ui, now: f64) {
         let hl = row_highlight(app, "ac_discord", now);
         let r = setting_row(
             ui,
-            "Discord",
-            Some("Show what you play on your Discord profile."),
+            "Discord Rich Presence",
+            Some(discord_desc),
             RowOpts { highlight: hl, ..Default::default() },
             |ui| {
-                toggle_pill(ui, &mut discord_enabled, "Discord");
+                toggle_pill(ui, &mut discord_enabled, "Discord Rich Presence");
             },
         );
         maybe_scroll_to(app, ui, "ac_discord", r);
-
-        divider(ui);
-
-        let hl = row_highlight(app, "ac_discord_account", now);
-        let r = setting_row(
-            ui,
-            "Discord account",
-            Some(&discord_desc),
-            RowOpts { highlight: hl, ..Default::default() },
-            |ui| {
-                if discord_busy {
-                    let _ = action_pill(ui, "Connecting", PillStyle::Primary, true);
-                } else if app.discord_user.is_some() {
-                    dc_disconnect = action_pill(ui, "Disconnect", PillStyle::Neutral, false).clicked();
-                    if discord_auth_err.is_some() {
-                        dc_connect = action_pill(ui, "Reconnect", PillStyle::Primary, false).clicked();
-                    }
-                } else {
-                    dc_paste = action_pill(ui, "Paste token", PillStyle::Secondary, false).clicked();
-                    dc_connect = action_pill(ui, "Connect", PillStyle::Primary, false).clicked();
-                }
-            },
-        );
-        maybe_scroll_to(app, ui, "ac_discord_account", r);
-        if let Some(err) = &discord_auth_err {
-            if row_error(ui, err, Some("Reconnect")) {
-                dc_connect = true;
-            }
-        }
 
         divider(ui);
 
@@ -2350,15 +2341,6 @@ fn cat_accounts(app: &mut App, ui: &mut Ui, now: f64) {
 
     if discord_enabled != app.discord_enabled {
         app.set_discord_enabled(discord_enabled);
-    }
-    if dc_connect {
-        app.discord_sign_in(ui.ctx());
-    }
-    if dc_paste {
-        app.dialog = Some(Dialog::DiscordToken { text: String::new() });
-    }
-    if dc_disconnect {
-        app.discord_sign_out();
     }
     if lfm_connect {
         app.lastfm_sign_in();

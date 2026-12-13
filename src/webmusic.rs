@@ -9,15 +9,10 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use reqwest::Url;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-use crate::innertube::Stream;
-use crate::jsc::Solver;
-
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
-const VERSION: &str = "1.20260707.12.00";
 
 /// The signed-in Google session: the youtube.com cookies the sign-in window captured,
 /// plus which signed-in account and channel they are for.
@@ -321,57 +316,6 @@ impl Session {
         let logo = &resp["topbar"]["desktopTopbarRenderer"]["logo"]["topbarLogoRenderer"];
         Ok(logo["iconImage"]["iconType"] == "YOUTUBE_PREMIUM_LOGO"
             || logo["tooltipText"].to_string().to_lowercase().contains("premium"))
-    }
-
-    pub async fn audio_stream(&self, http: &reqwest::Client, solver: &Solver, video_id: &str) -> anyhow::Result<Stream> {
-        let player = solver.player(http).await?;
-        let body = json!({
-            "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": VERSION, "hl": "en", "gl": "US"}},
-            "videoId": video_id,
-            "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS", "signatureTimestamp": player.sts}},
-            "contentCheckOk": true,
-            "racyCheckOk": true,
-        });
-        let resp = self.post(http, "https://music.youtube.com", "player", ("67", VERSION, UA), body).await?;
-        let status = &resp["playabilityStatus"];
-        if status["status"] != "OK" {
-            anyhow::bail!("{}: {}", status["status"].as_str().unwrap_or("UNPLAYABLE"), status["reason"].as_str().unwrap_or("no reason given"));
-        }
-        // 141 is Premium's 256 kbps AAC-LC; 140 is the usual 128 kbps.
-        let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-        let f = [141, 140, 139]
-            .iter()
-            .find_map(|itag| formats.iter().find(|f| f["itag"] == *itag))
-            .ok_or_else(|| anyhow::anyhow!("no AAC stream in web player response"))?;
-        log::info!("web music: {video_id} itag {} ({} kbps)", f["itag"], f["bitrate"].as_u64().unwrap_or(0) / 1000);
-        let size = f["contentLength"].as_str().and_then(|s| s.parse().ok()).ok_or_else(|| anyhow::anyhow!("unknown stream size"))?;
-        let duration_ms = f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0);
-        let loudness_db = crate::innertube::loudness(&resp, f);
-
-        // Either a plain URL, or `signatureCipher` = s=<challenge>&sp=<param>&url=<url>.
-        let (raw, cipher) = match f["url"].as_str() {
-            Some(u) => (u.to_owned(), None),
-            None => {
-                let c = f["signatureCipher"].as_str().ok_or_else(|| anyhow::anyhow!("format has no URL"))?;
-                let q: Vec<(String, String)> = Url::parse(&format!("http://x/?{c}"))?.query_pairs().into_owned().collect();
-                let get = |k: &str| q.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
-                let url = get("url").ok_or_else(|| anyhow::anyhow!("cipher has no url"))?;
-                let s = get("s").ok_or_else(|| anyhow::anyhow!("cipher has no signature"))?;
-                (url, Some((s, get("sp").unwrap_or_else(|| "signature".into()))))
-            }
-        };
-        let mut url = Url::parse(&raw)?;
-        let mut pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
-        let n = pairs.iter().find(|(k, _)| k == "n").map(|(_, v)| v.clone());
-        let (n_out, sig_out) = solver.solve(&player, n, cipher.as_ref().map(|(s, _)| s.clone())).await?;
-        if let Some(n) = n_out {
-            pairs.iter_mut().filter(|(k, _)| k == "n").for_each(|(_, v)| *v = n.clone());
-        }
-        if let (Some(sig), Some((_, sp))) = (sig_out, cipher) {
-            pairs.push((sp, sig));
-        }
-        url.query_pairs_mut().clear().extend_pairs(pairs);
-        Ok(Stream { url: url.into(), size, duration_ms, loudness_db, opus: false })
     }
 }
 

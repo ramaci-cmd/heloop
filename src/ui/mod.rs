@@ -51,10 +51,6 @@ use dev::{dev_pace, dev_screenshot, dev_var};
 use dialogs::text_field;
 pub use queue::Repeat;
 
-/// Animated sleeves are off until the decoder is fixed: the surfacing call sites stay
-/// in place, so turning this back on is all it takes to try again.
-const MOTION_COVERS: bool = false;
-
 #[derive(Clone, PartialEq, Hash, Debug)]
 pub enum Page {
     Home,
@@ -229,7 +225,6 @@ enum Dialog {
     /// before turning collaboration off (that removes the collaborators).
     Collaborate { id: String, info: Option<crate::ytm::Collaboration>, busy: bool, confirm_off: bool },
     PasteCookie { text: String },
-    DiscordToken { text: String },
 }
 
 /// Songs picked in a list for a batch action: Ctrl-click toggles one, Shift-click a range,
@@ -435,9 +430,6 @@ pub struct App {
     discord_enabled: bool,
     /// Last state sent to Discord, to send only real changes.
     discord_sent: Option<crate::discord::Presence>,
-    discord_user: Option<String>,
-    discord_busy: Arc<AtomicBool>,
-    discord_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
     /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
     lastfm_user: Option<String>,
     lastfm_busy: Arc<AtomicBool>,
@@ -460,8 +452,6 @@ pub struct App {
     artist_genres: HashMap<String, Vec<String>>,
     related_artists: HashMap<String, Vec<String>>,
     enriched_artists: HashSet<String>,
-    /// Last egui time we polled Spotify Connect playback state.
-    spotify_poll_at: f64,
     /// Last session's song, restored paused: Play starts it from here.
     resume_at: Option<Duration>,
     /// That song came from another device's queue, so playing it here is a new play.
@@ -624,6 +614,8 @@ pub struct App {
     anim_bg: bool,
     reactive_bg: bool,
     reduced_motion: bool,
+    /// Animated album sleeves from Apple Music (opt-in, off by default).
+    pub(super) motion_covers: bool,
     /// Throttle FPS, animations, shaders, and motion decoding when minimized or unfocused.
     pub bg_power_saver: bool,
     pub bg_throttled: bool,
@@ -844,17 +836,17 @@ impl App {
         if logged_in {
             backend.request(Req::Library);
             backend.request(Req::Account);
+            backend.request(Req::Channels);
             backend.warm_signed_in();
         }
         let transfer_handle = {
             let b = backend.clone();
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
-        let discord_user = crate::discord::saved_user(backend.data_dir());
         let discord = discord_enabled
             .then(|| {
                 let b = backend.clone();
-                crate::discord::Discord::spawn(backend.http(), backend.data_dir().to_path_buf(), Arc::new(move || b.wake()))
+                crate::discord::Discord::spawn(Arc::new(move || b.wake()))
             })
             .flatten();
         let local_store = crate::local_data::LocalMusicStore::new(backend.data_dir());
@@ -879,9 +871,6 @@ impl App {
             discord,
             discord_enabled,
             discord_sent: None,
-            discord_user,
-            discord_busy: Default::default(),
-            discord_result: Default::default(),
             lastfm_user: crate::lastfm::user(),
             lastfm_busy: Default::default(),
             lastfm_result: Default::default(),
@@ -901,7 +890,6 @@ impl App {
             artist_genres: HashMap::new(),
             related_artists: HashMap::new(),
             enriched_artists: HashSet::new(),
-            spotify_poll_at: f64::NEG_INFINITY,
             resume_at: None,
             resume_counts: false,
             listened_at: 0,
@@ -1049,6 +1037,7 @@ impl App {
             anim_bg: get("anim_bg").is_none_or(|v| v == "1"),
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             reduced_motion: get("reduced_motion").is_some_and(|v| v == "1"),
+            motion_covers: get("motion_covers").is_some_and(|v| v == "1"),
             bg_power_saver: get("bg_power_saver").is_none_or(|v| v == "1"),
             bg_throttled: false,
             unfocus_frames: 0,
@@ -1310,7 +1299,7 @@ impl App {
 
     /// Ask Apple, once, for the release's motion sleeve.
     fn apple_cover(&mut self, album: &str, artist: &str, title: Option<&str>) {
-        if !MOTION_COVERS || album.is_empty() || artist.is_empty() {
+        if !self.motion_covers || album.is_empty() || artist.is_empty() {
             return;
         }
         let key = format!("{album}\u{1}{artist}");
@@ -1334,7 +1323,7 @@ impl App {
     /// The newest frame of the release's motion sleeve, started the first time it's seen.
     /// `None` until Apple has answered (or if it has no clip for the release).
     fn apple_sprite(&mut self, ctx: &egui::Context, album: &str, artist: &str, max_width: u32) -> Option<widgets::MotionSprite> {
-        if !MOTION_COVERS {
+        if !self.motion_covers {
             return None;
         }
         let key = format!("{album}\u{1}{artist}");
@@ -1624,10 +1613,6 @@ impl eframe::App for App {
         self.sync_lastfm();
         self.sync_local_listen(now);
         self.sync_remote_history(now);
-        if self.backend.is_spotify_remote() && now - self.spotify_poll_at >= 2.5 {
-            self.spotify_poll_at = now;
-            self.backend.request(Req::SpotifyPollState);
-        }
         self.sync_server_queue(ctx, now);
         self.tick_updates(ctx, now);
         let np = widgets::NowPlaying {
@@ -2020,6 +2005,7 @@ impl eframe::App for App {
         storage.set_string("anim_bg", b(self.anim_bg));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("reduced_motion", b(self.reduced_motion));
+        storage.set_string("motion_covers", b(self.motion_covers));
         storage.set_string("bg_power_saver", b(self.bg_power_saver));
         storage.set_string("signature_api", self.signature_api.clone());
         storage.set_string("hires_source", self.hires_sources.join("\n"));
@@ -2245,9 +2231,9 @@ pub fn fmt_time(secs: u32) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
-pub(super) fn track_provider(spotify_remote: bool, id: &str) -> &'static str {
+pub(super) fn track_provider(id: &str) -> &'static str {
     let raw = id.strip_prefix("spotify:track:").unwrap_or(id);
-    if spotify_remote || (raw.len() == 22 && raw.bytes().all(|b| b.is_ascii_alphanumeric())) {
+    if raw.len() == 22 && raw.bytes().all(|b| b.is_ascii_alphanumeric()) {
         "spotify"
     } else {
         "ytmusic"
@@ -2282,9 +2268,8 @@ mod session_tests {
 
     #[test]
     fn track_provider_identifies_spotify_and_ytm_explicitly() {
-        assert_eq!(track_provider(false, "spotify:track:4cOdK2wGLETKBW3PvgPWqT"), "spotify");
-        assert_eq!(track_provider(false, "4cOdK2wGLETKBW3PvgPWqT"), "spotify");
-        assert_eq!(track_provider(false, "dQw4w9WgXcQ"), "ytmusic");
-        assert_eq!(track_provider(true, "dQw4w9WgXcQ"), "spotify");
+        assert_eq!(track_provider("spotify:track:4cOdK2wGLETKBW3PvgPWqT"), "spotify");
+        assert_eq!(track_provider("4cOdK2wGLETKBW3PvgPWqT"), "spotify");
+        assert_eq!(track_provider("dQw4w9WgXcQ"), "ytmusic");
     }
 }

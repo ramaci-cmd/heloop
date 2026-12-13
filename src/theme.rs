@@ -583,11 +583,6 @@ const LUCIDE: &[u8] = include_bytes!("../assets/fonts/lucide.ttf");
 /// Instrument Sans is only ever used at semibold (one preset), so its bold slot reuses
 /// that instead of shipping a weight nothing draws.
 const LYRIC_FONTS: &[(&str, [&[u8]; 3])] = &[
-    ("sfpro", [
-        include_bytes!("../assets/fonts/SFProDisplay-Regular.otf"),
-        include_bytes!("../assets/fonts/SFProDisplay-SemiBold.otf"),
-        include_bytes!("../assets/fonts/SFProDisplay-Bold.otf"),
-    ]),
     ("dmsans", [
         include_bytes!("../assets/fonts/DMSans-Regular.ttf"),
         include_bytes!("../assets/fonts/DMSans-SemiBold.ttf"),
@@ -611,13 +606,12 @@ const LYRIC_FONTS: &[(&str, [&[u8]; 3])] = &[
 ];
 
 /// The bundled faces, by the names the font setting shows and stores.
-pub const BUNDLED_FONTS: &[&str] = &["SF Pro Display", "Inter", "DM Sans", "Figtree", "Google Sans Flex", "Instrument Sans"];
+pub const BUNDLED_FONTS: &[&str] = &["Inter", "DM Sans", "Figtree", "Google Sans Flex", "Instrument Sans"];
 
-/// The bundled font a preset font name refers to. Fonts that can't be bundled
-/// (Spotify's) map to the closest open one; unknown names to Inter.
+/// The bundled font a preset font name refers to. Proprietary/unknown faces
+/// map to Inter (the default open font) or the closest open one.
 fn lyric_key(name: &str) -> Option<&'static str> {
     Some(match name.to_ascii_lowercase().replace(' ', "").as_str() {
-        "sfprodisplay" | "sfpro" => "sfpro",
         "dmsans" => "dmsans",
         "googlesansflex" | "googlesans" => "googlesansflex",
         "figtree" | "spotifymixuititle" | "spotifymix" | "circular" => "figtree",

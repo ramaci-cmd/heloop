@@ -162,16 +162,6 @@ impl App {
             match ev {
                 MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
-                MediaControlEvent::Play if self.backend.is_spotify_remote() => {
-                    if !self.playing() {
-                        self.toggle();
-                    }
-                }
-                MediaControlEvent::Pause | MediaControlEvent::Stop if self.backend.is_spotify_remote() => {
-                    if self.playing() {
-                        self.toggle();
-                    }
-                }
                 MediaControlEvent::Play => self.audio.send(AudioCmd::Resume),
                 MediaControlEvent::Pause | MediaControlEvent::Stop => self.audio.send(AudioCmd::Pause),
                 MediaControlEvent::Toggle => self.toggle(),
@@ -482,6 +472,33 @@ impl App {
             }
             Resp::Radio { seed, tracks } => {
                 self.radio_pending = false;
+                let tracks = if let Some(seed_track) = self.current().filter(|t| t.id == seed) {
+                    let seed_ref = [crate::recommendation::ProviderTrack::new("ytmusic", seed_track)];
+                    let cand_refs: Vec<_> = tracks
+                        .iter()
+                        .map(|t| crate::recommendation::ProviderTrack::new("ytmusic", t))
+                        .collect();
+                    let ranked = crate::recommendation::rank_similar(&seed_ref, &cand_refs, tracks.len());
+                    if ranked.is_empty() {
+                        tracks
+                    } else {
+                        let mut ordered = Vec::with_capacity(tracks.len());
+                        let mut chosen = HashSet::new();
+                        for (item, _) in ranked {
+                            if chosen.insert(item.track.id.clone()) {
+                                ordered.push(item.track.clone());
+                            }
+                        }
+                        for t in tracks {
+                            if chosen.insert(t.id.clone()) {
+                                ordered.push(t);
+                            }
+                        }
+                        ordered
+                    }
+                } else {
+                    tracks
+                };
                 let was_at_end = self.queue.add_radio(&seed, tracks);
                 if was_at_end && self.queue.index.is_some() && !self.buffering && !self.playing() {
                     // The track ended while radio was loading: continue now.
@@ -504,7 +521,7 @@ impl App {
             }
             Resp::Liked { video_id, like } => {
                 self.lists.edits.confirm_likes(std::slice::from_ref(&video_id), &[]);
-                let provider = super::track_provider(false, &video_id);
+                let provider = super::track_provider(&video_id);
                 let fav_key = format!("{provider}:{video_id}");
                 if like {
                     self.liked.insert(video_id.clone());
@@ -663,23 +680,6 @@ impl App {
                 self.on_logged_in(ytm_logged_in, now);
                 self.toast("Signed out of Spotify");
             }
-            Resp::SpotifyState(state) => {
-                if self.backend.is_spotify_remote()
-                    && let Some(st) = state
-                {
-                    use std::sync::atomic::Ordering;
-                    self.audio.status.playing.store(st.is_playing, Ordering::Relaxed);
-                    if let Some(pos) = st.progress_ms {
-                        self.audio.status.position_ms.store(pos, Ordering::Relaxed);
-                    }
-                    if let Some(item) = st.item {
-                        self.audio.status.duration_ms.store(item.duration_ms, Ordering::Relaxed);
-                    }
-                    if st.is_playing {
-                        self.buffering = false;
-                    }
-                }
-            }
             Resp::ArtistSignals { genres, related } => {
                 for (name, gs) in genres {
                     let key = crate::recommendation::normalize(&name);
@@ -708,7 +708,6 @@ impl App {
                     self.explore = Some(e);
                 }
             }
-            Resp::PlaybackAcknowledged => {}
             Resp::SyncedSpotifyHistory { records, needs_reauth, error } => {
                 let manual = self.spotify_sync.apply_result(needs_reauth, error.clone());
                 if !records.is_empty() {
@@ -781,7 +780,7 @@ impl App {
         if !video_ids.is_empty() {
             let batch: Vec<(&'static str, String)> = video_ids
                 .iter()
-                .map(|id| (super::track_provider(false, id), id.clone()))
+                .map(|id| (super::track_provider(id), id.clone()))
                 .collect();
             for (provider, id) in &batch {
                 let fav_key = format!("{provider}:{id}");
@@ -904,6 +903,7 @@ impl App {
         // account, and its likes aren't this one's.
         self.lists.clear();
         self.lists.edits = Default::default();
+        self.channels = None;
         self.liked.clear();
         self.unliking.clear();
         self.queue.fill = None;
@@ -919,6 +919,7 @@ impl App {
             self.request_library();
             self.request_liked(false);
             self.backend.request(Req::Account);
+            self.backend.request(Req::Channels);
         }
         self.toast(if v { "Signed in" } else { "Signed out" });
     }

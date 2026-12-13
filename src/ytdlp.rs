@@ -26,6 +26,16 @@ const URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-
 const URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux";
 
 const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+const SHA256SUMS_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
+
+#[cfg(all(windows, not(target_arch = "aarch64")))]
+const ASSET_NAME: &str = "yt-dlp.exe";
+#[cfg(all(windows, target_arch = "aarch64"))]
+const ASSET_NAME: &str = "yt-dlp_arm64.exe";
+#[cfg(target_os = "macos")]
+const ASSET_NAME: &str = "yt-dlp_macos";
+#[cfg(all(unix, not(target_os = "macos")))]
+const ASSET_NAME: &str = "yt-dlp_linux";
 
 pub struct Stream {
     pub url: String,
@@ -46,8 +56,23 @@ async fn ensure(http: &reqwest::Client, data_dir: &Path) -> anyhow::Result<PathB
         return Ok(bin);
     }
     log::info!("downloading yt-dlp");
+    let sums = http.get(SHA256SUMS_URL).timeout(Duration::from_secs(30)).send().await?.error_for_status()?.text().await?;
+    let expected = sums
+        .lines()
+        .find_map(|line| {
+            let mut parts = line.split_whitespace();
+            let hash = parts.next()?;
+            let name = parts.next()?.trim_start_matches('*');
+            (name == ASSET_NAME && hash.len() == 64).then(|| hash.to_ascii_lowercase())
+        })
+        .ok_or_else(|| anyhow::anyhow!("SHA2-256SUMS missing entry for {ASSET_NAME}"))?;
     let bytes = http.get(URL).timeout(Duration::from_secs(120)).send().await?.error_for_status()?.bytes().await?;
     anyhow::ensure!(bytes.len() > 1_000_000, "yt-dlp download looks truncated ({} bytes)", bytes.len());
+    let actual = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>()
+    };
+    anyhow::ensure!(actual == expected, "yt-dlp checksum mismatch (expected {expected}, got {actual})");
     let tmp = bin.with_extension("part");
     std::fs::write(&tmp, &bytes)?;
     #[cfg(unix)]

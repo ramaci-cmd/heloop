@@ -304,9 +304,8 @@ pub async fn refresh_access_token(
     client_id: &str,
     current_tokens: &AuthTokens,
 ) -> Result<AuthTokens> {
-    if let Some(sp_dc) = current_tokens.refresh_token.strip_prefix(WEB_PLAYER_REFRESH_PREFIX) {
-        let access_token = crate::transfer::spotify::web_player_access_token(sp_dc).await?;
-        return Ok(web_player_tokens(access_token, sp_dc));
+    if current_tokens.refresh_token.starts_with(WEB_PLAYER_REFRESH_PREFIX) {
+        anyhow::bail!("Spotify web-player cookie session is no longer supported; please sign in with Spotify OAuth in Settings");
     }
 
     let params = [

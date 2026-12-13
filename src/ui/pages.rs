@@ -540,6 +540,23 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
 
 fn home(app: &mut App, ui: &mut Ui, now: f64) {
     page_title(ui, "Home");
+    let mut chip_act = None;
+    if let Some(h) = &app.home
+        && !h.chips.is_empty()
+    {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            for c in &h.chips {
+                if widgets::chip(ui, &c.title, c.selected).clicked() {
+                    chip_act = Some(if c.selected { None } else { c.params.clone() });
+                }
+            }
+        });
+        ui.add_space(14.0);
+    }
+    if let Some(params) = chip_act {
+        app.actions.push(Action::HomeChip(params));
+    }
     // A refresh keeps showing the current feed; the skeleton is only for an empty one.
     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
         placeholder(app, ui, now, 3, CARD);
@@ -2293,7 +2310,7 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
 
 // ------------------------------------------------------------------ shared settings helpers (used by transfer, jam, dialogs, nowplaying)
 
-fn channel_picker(app: &mut App, ui: &mut Ui) {
+pub(super) fn channel_picker(app: &mut App, ui: &mut Ui) {
     let Some(crate::backend::Channels { list, current, epoch }) = &app.channels else { return };
     // A brand channel often has the account's name: the handle, or "No channel" (as
     // YouTube's switcher says), tells them apart.
@@ -2344,7 +2361,6 @@ pub(super) fn paint_app_icon(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
 }
 
 /// A dropdown's closed state: the chosen value and a chevron on a Nuvia pill.
-#[allow(dead_code)]
 fn dropdown_button(ui: &mut Ui, value: &str, width: f32, name: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
     let resp = widgets::named(resp, name).on_hover_cursor(egui::CursorIcon::PointingHand);

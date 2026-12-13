@@ -16,7 +16,7 @@ use crate::audio::{AudioCmd, AudioHandle};
 use crate::lyrics::{self, LyricsSet};
 use crate::model::{self, Card, Target, Thumb, Track, sized};
 use crate::stream::{self, Shared};
-use crate::{hires, innertube, jsc, webmusic, ytdlp, ytm, ytmapi};
+use crate::{hires, innertube, webmusic, ytdlp, ytm, ytmapi};
 
 pub enum Req {
     /// Home feed, optionally filtered by a mood chip's params.
@@ -117,12 +117,6 @@ pub enum Req {
     SpotifyLoginCookie(String),
     SpotifyCancelAuth,
     SpotifyLogout,
-    SpotifyPlay { uri: String, position_ms: Option<u64> },
-    SpotifyPause,
-    SpotifyNext,
-    SpotifyPrevious,
-    SpotifySeek { position_ms: u64 },
-    SpotifyPollState,
     /// Fetch up to 50 recent Spotify plays (always limit=50, deduplicated locally).
     SyncSpotifyHistory,
     /// Resolve missing title/artist/thumb metadata for ID-only local history records.
@@ -138,7 +132,6 @@ impl Req {
             Req::SpotifyExchangeCode { .. } | Req::SpotifyLoginCookie(_) => "Signing in to Spotify",
             Req::SpotifyCancelAuth => "Spotify authorization",
             Req::SpotifyLogout => "Signing out of Spotify",
-            Req::SpotifyPlay { .. } | Req::SpotifyPause | Req::SpotifyNext | Req::SpotifyPrevious | Req::SpotifySeek { .. } | Req::SpotifyPollState => "Spotify playback",
             Req::SyncSpotifyHistory => "Syncing Spotify history",
             Req::ResolveHistoryMeta(_) => "Loading track details",
             Req::EnrichArtists(_) => "Artist metadata",
@@ -191,7 +184,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::Art { .. } | Req::AppleArtist { .. } | Req::AppleCover { .. } | Req::ArtistSignature { .. } | Req::Prefetch { .. } | Req::CancelPrefetch | Req::CommitTransition { .. } | Req::WarmUrl { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::LyricsExtras { .. } | Req::SpotifyPollState | Req::EnrichArtists(_))
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::Art { .. } | Req::AppleArtist { .. } | Req::AppleCover { .. } | Req::ArtistSignature { .. } | Req::Prefetch { .. } | Req::CancelPrefetch | Req::CommitTransition { .. } | Req::WarmUrl { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::LyricsExtras { .. } | Req::EnrichArtists(_))
     }
 }
 
@@ -346,12 +339,10 @@ pub enum Resp {
     SpotifyAuthCancelled,
     SpotifyLoggedIn(crate::spotify::UserProfile),
     SpotifyLoggedOut,
-    SpotifyState(Option<crate::spotify::model::SpotifyPlaybackState>),
     ArtistSignals {
         genres: Vec<(String, Vec<String>)>,
         related: Vec<(String, Vec<String>)>,
     },
-    PlaybackAcknowledged,
     SyncedSpotifyHistory {
         records: Vec<crate::local_data::ListeningRecord>,
         needs_reauth: bool,
@@ -538,14 +529,11 @@ pub struct Backend {
     recent_lyrics: Arc<std::sync::Mutex<std::collections::HashMap<String, LyricsSet>>>,
     /// Warmed-up YouTube stream URLs for `i + 2` lookahead tracks (no audio bytes downloaded).
     warm_urls: WarmUrls,
-    /// True when the current play was dispatched to an external Spotify Connect device.
-    spotify_remote: Arc<std::sync::atomic::AtomicBool>,
     /// Cached Spotify track ID -> resolved YouTube Music track, shared by `Req::Play` and `prefetch`.
     spotify_matches: Arc<std::sync::Mutex<std::collections::HashMap<String, Track>>>,
     /// The stream most recently started, kept so a replay of a fully downloaded song
     /// (repeat one, restart) doesn't download it again.
     current: StreamSlot,
-    jsc: Arc<jsc::Solver>,
     /// Whether the signed-in account has Premium; checked once per sign-in. A failed
     /// check is retried no sooner than `PREMIUM_RETRY` later.
     premium: Arc<tokio::sync::Mutex<Result<bool, Option<std::time::Instant>>>>,
@@ -621,7 +609,6 @@ impl Backend {
         let http = crate::proxy::http();
         let lyrics = Arc::new(lyrics::Client::new(http.clone(), &data_dir));
         let translate = Arc::new(crate::translate::Client::new(http, &data_dir));
-        let jsc = Arc::new(jsc::Solver::new(&data_dir));
         let api = Arc::new(ytmapi::Api::new(&data_dir));
         if crate::proxy::needs_relay()
             && let Err(e) = rt.block_on(crate::proxy::start_relay())
@@ -659,13 +646,11 @@ impl Backend {
             prefetch_seq: Default::default(),
             recent_lyrics: Default::default(),
             warm_urls: Default::default(),
-            spotify_remote: Default::default(),
             spotify_matches: Default::default(),
             current: Default::default(),
             data_dir,
             lyrics,
             translate,
-            jsc,
             premium: Arc::new(tokio::sync::Mutex::new(Err(None))),
             hq: Default::default(),
             hires: Default::default(),
@@ -1629,26 +1614,6 @@ impl Backend {
                 }
                 Req::Play { video_id, generation, at, report, song_of, song, track } => {
                     if is_spotify_id(&video_id) {
-                        if self.spotify.read().await.is_logged_in() {
-                            let mut client = self.spotify.write().await;
-                            let uri = if video_id.starts_with("spotify:track:") {
-                                video_id.clone()
-                            } else {
-                                format!("spotify:track:{video_id}")
-                            };
-                            let pos_ms = if at.as_millis() > 0 { Some(at.as_millis() as u64) } else { None };
-                            match client.play(None, Some(&[uri]), pos_ms).await {
-                                Ok(()) => {
-                                    self.spotify_remote.store(true, Ordering::Relaxed);
-                                    self.clear_standby();
-                                    return Ok(None);
-                                }
-                                Err(e) => {
-                                    log::info!("Spotify Connect unavailable ({e}); matching local audio stream via title/artist");
-                                }
-                            }
-                        }
-                        self.spotify_remote.store(false, Ordering::Relaxed);
                         if let Some(ref sp_track) = track
                             && let Some(matched) = self.resolve_spotify_track(&video_id, Some(sp_track)).await
                         {
@@ -1668,10 +1633,9 @@ impl Backend {
                         }
                         return Ok(Some(Resp::PlayError {
                             generation,
-                            msg: "Couldn't find an audio stream or active Spotify Connect device for this track".to_owned(),
+                            msg: "Couldn't find an audio stream for this Spotify track".to_owned(),
                         }));
                     }
-                    self.spotify_remote.store(false, Ordering::Relaxed);
                     match self.start_playback(&video_id, song_of.as_ref(), song, track.as_ref(), generation, at, report).await {
                         Ok(()) => return Ok(None),
                         Err(e) => Resp::PlayError { generation, msg: format!("{e:#}") },
@@ -1846,37 +1810,11 @@ impl Backend {
                         anyhow::bail!("No active Spotify authorization session found");
                     }
                 }
-                Req::SpotifyLoginCookie(sp_dc) => {
-                    let _ = crate::vault::set("spotify sp_dc", &self.data_dir, sp_dc.as_bytes());
-                    *self.pathfinder.lock().await = None;
-                    let access_token = crate::transfer::spotify::web_player_access_token(&sp_dc).await?;
-                    let tokens = crate::spotify::auth::web_player_tokens(access_token, &sp_dc);
-                    if let Ok(serialized) = serde_json::to_vec(&tokens) {
-                        let _ = crate::vault::set("spotify_tokens", &self.data_dir, &serialized);
-                    }
-                    let mut client = self.spotify.write().await;
-                    client.set_tokens(Some(tokens));
-                    drop(client);
-                    let user = if let Some(pf) = self.spotify_pathfinder().await
-                        && let Ok(acc) = pf.account().await
-                    {
-                        crate::spotify::UserProfile {
-                            id: "spotify".to_string(),
-                            display_name: (!acc.name.trim().is_empty()).then_some(acc.name).or_else(|| Some("Spotify".to_string())),
-                            email: None,
-                            country: None,
-                            product: None,
-                            images: Vec::new(),
-                        }
-                    } else {
-                        let mut client = self.spotify.write().await;
-                        get_me_or_fallback(&mut client).await?
-                    };
-                    Resp::SpotifyLoggedIn(user)
+                Req::SpotifyLoginCookie(_sp_dc) => {
+                    anyhow::bail!("Spotify cookie login (TOTP web-player) has been replaced by official Spotify OAuth sign-in in Settings");
                 }
                 Req::SpotifyCancelAuth => Resp::SpotifyAuthCancelled,
                 Req::SpotifyLogout => {
-                    self.spotify_remote.store(false, Ordering::Relaxed);
                     *self.pathfinder.lock().await = None;
                     let mut client = self.spotify.write().await;
                     client.set_tokens(None);
@@ -1884,12 +1822,6 @@ impl Backend {
                     let _ = crate::vault::delete("spotify sp_dc", &self.data_dir);
                     crate::login::forget(&self.data_dir.join("webview-spotify"));
                     Resp::SpotifyLoggedOut
-                }
-                Req::SpotifyPlay { uri, position_ms } => {
-                    let mut client = self.spotify.write().await;
-                    let uris = [uri];
-                    client.play(None, Some(&uris), position_ms).await?;
-                    Resp::PlaybackAcknowledged
                 }
                 Req::SyncSpotifyHistory => {
                     let mut client = self.spotify.write().await;
@@ -2006,31 +1938,6 @@ impl Backend {
                         }
                     }
                     Resp::ResolvedHistoryMeta(out)
-                }
-                Req::SpotifyPause => {
-                    let mut client = self.spotify.write().await;
-                    client.pause().await?;
-                    Resp::PlaybackAcknowledged
-                }
-                Req::SpotifyNext => {
-                    let mut client = self.spotify.write().await;
-                    client.next().await?;
-                    Resp::PlaybackAcknowledged
-                }
-                Req::SpotifyPrevious => {
-                    let mut client = self.spotify.write().await;
-                    client.previous().await?;
-                    Resp::PlaybackAcknowledged
-                }
-                Req::SpotifySeek { position_ms } => {
-                    let mut client = self.spotify.write().await;
-                    client.seek(position_ms).await?;
-                    Resp::PlaybackAcknowledged
-                }
-                Req::SpotifyPollState => {
-                    let mut client = self.spotify.write().await;
-                    let state = client.get_playback_state().await?;
-                    Resp::SpotifyState(state)
                 }
                 Req::EnrichArtists(names) => {
                     let (genres, related) = enrich_artists(&self.http(), names).await;
@@ -2165,9 +2072,6 @@ impl Backend {
     ) -> anyhow::Result<()> {
         const LYRICS_PREFETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(4500);
 
-        if self.is_spotify_remote() {
-            return Ok(());
-        }
         let seq = self.prefetch_seq.fetch_add(1, Ordering::AcqRel) + 1;
         // For the play it was asked during: a skip in the meantime makes it moot.
         let generation = self.audio.status.wanted_gen.load(Ordering::Relaxed);
@@ -2208,8 +2112,7 @@ impl Backend {
         if let Some((_, ref s)) = playing_pair {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(5), s.finished()).await;
         }
-        if self.is_spotify_remote()
-            || self.prefetch_seq.load(Ordering::Acquire) != seq
+        if self.prefetch_seq.load(Ordering::Acquire) != seq
             || self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
             || self.prepared_meta.lock().unwrap().as_ref().is_some_and(|(id, _, _, _)| *id == video_id)
             || self.standby.lock().unwrap().as_ref().is_some_and(|(id, _, _)| *id == video_id)
@@ -2221,7 +2124,6 @@ impl Backend {
         let shared = self.open_stream(&video_id, true, meta.as_ref(), None).await?;
         if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
             || self.prefetch_seq.load(Ordering::Acquire) != seq
-            || self.is_spotify_remote()
         {
             shared.cancel();
             return Ok(());
@@ -2342,7 +2244,6 @@ impl Backend {
             Ok(Ok((decoder, eff_mode, initial_plan, a_had_tail))) => {
                 if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
                     || self.prefetch_seq.load(Ordering::Acquire) != seq
-                    || self.is_spotify_remote()
                 {
                     drop(decoder);
                     shared.cancel();
@@ -2428,7 +2329,6 @@ impl Backend {
                         }
                         if this.prefetch_seq.load(Ordering::Acquire) != seq
                             || this.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
-                            || this.is_spotify_remote()
                             || this.audio.status.bit_perfect()
                         {
                             return;
@@ -2501,7 +2401,6 @@ impl Backend {
                         if pos_s + 1.2 >= deadline
                             || this.prefetch_seq.load(Ordering::Acquire) != seq
                             || this.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
-                            || this.is_spotify_remote()
                         {
                             drop(new_dec);
                             return;
@@ -2592,9 +2491,6 @@ impl Backend {
     /// Resolve and cache the YouTube stream URL for a lookahead track (`i + 2`) without
     /// downloading audio bytes.
     async fn warm_url(&self, video_id: String, song_of: Option<Track>) -> anyhow::Result<()> {
-        if self.is_spotify_remote() {
-            return Ok(());
-        }
         if crate::downloads::path(&video_id).is_some() {
             return Ok(());
         }
@@ -3450,47 +3346,12 @@ impl Backend {
                 return Ok(res);
             }
         }
-        let hq = best || self.hq.load(Ordering::Relaxed);
-        if best
-            && !self.jsc.ready()
-            && let Some(session) = self.api.account()
-            && self.is_premium(&session).await
-            && let Err(e) = self.jsc.warm(&self.http()).await
-        {
-            log::warn!("solver warm-up failed: {e:#}");
-        }
-        // High quality needs the signed-in player's solver. Until it's prepared (a new
-        // install, a new player version: ~5 s or more), play standard quality at once.
-        // Without Premium it's never prepared, and standard quality is all there is.
-        let solver_ready = self.jsc.ready();
-        if hq && !solver_ready && self.api.account().is_some() && !self.known_not_premium() {
-            log::info!("{video_id}: solver not ready yet, standard quality for now");
-            self.warm_signed_in();
-        }
-        if hq
-            && solver_ready
-            && let Some(session) = self.api.account()
-            && self.is_premium(&session).await
-        {
-            match self.resolve_from(Source::WebMusic, video_id, stream::Format::Aac, None).await {
-                Ok(s) => return Ok((Source::WebMusic, s)),
-                // Not fatal: the usual 128 kbps stream still plays.
-                Err(e) => log::warn!("high quality stream failed for {video_id} ({e:#}); using standard quality"),
-            }
-        }
         let opus = if best { stream::Format::Aac } else { stream::Format::Opus };
         match self.resolve_from(Source::VisionOs, video_id, opus, None).await {
             Ok(s) => Ok((Source::VisionOs, s)),
-            // Age-restricted or Premium-only: only signed-in web players get it.
+            // Age-restricted or Premium-only: fall back to yt-dlp directly.
             Err(e) if needs_account(&e) => {
-                log::info!("{video_id} needs a signed-in player ({e:#})");
-                let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
-                if self.is_premium(&session).await {
-                    match self.resolve_from(Source::WebMusic, video_id, stream::Format::Aac, None).await {
-                        Ok(s) => return Ok((Source::WebMusic, s)),
-                        Err(e) => log::warn!("web music player failed ({e:#}); using yt-dlp"),
-                    }
-                }
+                log::info!("{video_id} needs a signed-in player ({e:#}); using yt-dlp");
                 Ok((Source::YtDlp, self.resolve_from(Source::YtDlp, video_id, stream::Format::Aac, None).await?))
             }
             Err(e) => Err(e),
@@ -3513,10 +3374,6 @@ impl Backend {
         };
         Ok(match source {
             Source::VisionOs => plain(self.visionos_stream(video_id, format == stream::Format::Opus).await?, innertube::UA),
-            Source::WebMusic => {
-                let session = self.api.account().ok_or_else(|| anyhow::anyhow!("signed out"))?;
-                plain(session.audio_stream(&self.http(), &self.jsc, video_id).await?, webmusic::UA)
-            }
             Source::YtDlp => {
                 let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
                 let s = ytdlp::resolve(&self.http(), &self.data_dir, &session.cookie, video_id).await?;
@@ -3570,28 +3427,17 @@ impl Backend {
         None
     }
 
-    /// Get the signed-in playback path ready in the background, so the first Premium-only
-    /// or age-restricted song doesn't wait for the Premium check or the solver setup that
-    /// each new YouTube player version needs (~5 s, every few days).
+    /// Warm the Premium check in the background so `song_version` knows whether YouTube
+    /// has an official song pair for a music video.
     pub fn warm_signed_in(&self) {
         let this = self.clone();
         self.rt.spawn(async move {
             let Some(session) = this.api.account() else { return };
-            if this.is_premium(&session).await
-                && let Err(e) = this.jsc.warm(&this.http()).await
-            {
-                log::warn!("solver warm-up failed: {e:#}");
-            }
+            let _ = this.is_premium(&session).await;
         });
     }
 
-    /// The Premium check has answered, and the account doesn't have it. Doesn't ask or
-    /// wait: while a check is running, it's not known yet.
-    fn known_not_premium(&self) -> bool {
-        self.premium.try_lock().is_ok_and(|p| matches!(*p, Ok(false)))
-    }
-
-    /// Premium accounts can stream signed-in web player URLs without a PO token.
+    /// Whether the signed-in Google account has YouTube Premium.
     async fn is_premium(&self, session: &webmusic::Session) -> bool {
         const PREMIUM_RETRY: std::time::Duration = std::time::Duration::from_secs(300);
         let mut premium = self.premium.lock().await;
@@ -3749,20 +3595,6 @@ impl Backend {
         Ok(resp)
     }
 
-    pub fn is_spotify_remote(&self) -> bool {
-        self.spotify_remote.load(Ordering::Relaxed)
-    }
-
-    fn clear_standby(&self) {
-        if let Some((_, s, d)) = self.standby.lock().unwrap().take() {
-            drop(d);
-            s.cancel();
-        }
-        if let Some((_, s)) = self.prefetched.lock().unwrap().take() {
-            s.cancel();
-        }
-    }
-
     pub fn is_spotify_logged_in(&self) -> bool {
         self.spotify.try_read().map(|s| s.is_logged_in()).unwrap_or(false)
     }
@@ -3781,7 +3613,6 @@ fn reports_plays() -> bool {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Source {
     VisionOs,
-    WebMusic,
     YtDlp,
     /// The listener's own addon server (see `hires`).
     HiRes,

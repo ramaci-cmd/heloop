@@ -416,68 +416,6 @@ impl SpotifyClient {
         self.send_request(Method::DELETE, &format!("/playlists/{playlist_id}/tracks"), &[], Some(body)).await?;
         Ok(())
     }
-
-    // --- Web API Playback Controls (Universal Connect Fallback) ---
-
-    pub async fn get_playback_state(&mut self) -> Result<Option<SpotifyPlaybackState>, SpotifyApiError> {
-        let resp = self.send_request(Method::GET, "/me/player", &[], None).await?;
-        if resp.status() == StatusCode::NO_CONTENT {
-            return Ok(None);
-        }
-        let state: SpotifyPlaybackState = resp.json().await.map_err(|e| SpotifyApiError::Decode(e.to_string()))?;
-        Ok(Some(state))
-    }
-
-    pub async fn get_devices(&mut self) -> Result<Vec<SpotifyDevice>, SpotifyApiError> {
-        #[derive(Deserialize)]
-        struct DeviceList {
-            devices: Vec<SpotifyDevice>,
-        }
-        let list: DeviceList = self.get_json("/me/player/devices", &[]).await?;
-        Ok(list.devices)
-    }
-
-    pub async fn play(&mut self, context_uri: Option<&str>, uris: Option<&[String]>, position_ms: Option<u64>) -> Result<(), SpotifyApiError> {
-        let mut body = serde_json::Map::new();
-        if let Some(ctx) = context_uri {
-            body.insert("context_uri".to_string(), json!(ctx));
-        }
-        if let Some(u) = uris {
-            body.insert("uris".to_string(), json!(u));
-        }
-        if let Some(pos) = position_ms {
-            body.insert("position_ms".to_string(), json!(pos));
-        }
-        self.send_request(Method::PUT, "/me/player/play", &[], Some(serde_json::Value::Object(body))).await?;
-        Ok(())
-    }
-
-    pub async fn pause(&mut self) -> Result<(), SpotifyApiError> {
-        self.send_request(Method::PUT, "/me/player/pause", &[], None).await?;
-        Ok(())
-    }
-
-    pub async fn next(&mut self) -> Result<(), SpotifyApiError> {
-        self.send_request(Method::POST, "/me/player/next", &[], None).await?;
-        Ok(())
-    }
-
-    pub async fn previous(&mut self) -> Result<(), SpotifyApiError> {
-        self.send_request(Method::POST, "/me/player/previous", &[], None).await?;
-        Ok(())
-    }
-
-    pub async fn seek(&mut self, position_ms: u64) -> Result<(), SpotifyApiError> {
-        let pos_str = position_ms.to_string();
-        self.send_request(Method::PUT, "/me/player/seek", &[("position_ms", &pos_str)], None).await?;
-        Ok(())
-    }
-
-    pub async fn set_volume(&mut self, volume_percent: u32) -> Result<(), SpotifyApiError> {
-        let vol_str = volume_percent.to_string();
-        self.send_request(Method::PUT, "/me/player/volume", &[("volume_percent", &vol_str)], None).await?;
-        Ok(())
-    }
 }
 
 #[cfg(test)]

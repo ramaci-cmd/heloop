@@ -17,7 +17,6 @@ pub mod hires;
 pub mod images;
 pub mod jam;
 pub mod innertube;
-pub mod jsc;
 pub mod lastfm;
 pub mod logging;
 pub mod login;

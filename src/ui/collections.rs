@@ -208,7 +208,7 @@ impl App {
             .as_secs() as i64;
         let tagged: Vec<_> = meta_tracks
             .into_iter()
-            .map(|t| crate::recommendation::ProviderTrack::new(super::track_provider(false, &t.id), t))
+            .map(|t| crate::recommendation::ProviderTrack::new(super::track_provider(&t.id), t))
             .collect();
         let profile = crate::recommendation::analyze_listening(&self.local_data, &tagged, now_unix);
         let mut weighted: Vec<_> = profile

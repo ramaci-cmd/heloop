@@ -279,11 +279,15 @@ impl Updater {
             log::info!("update: release {tag} has no {want} yet");
             return Ok(State::UpToDate);
         };
+        let expected_sha256 = fetch_expected_sha256(&http, &release, &want).await?;
         let url = asset["browser_download_url"].as_str().ok_or_else(|| anyhow::anyhow!("asset has no URL"))?;
         let size = asset["size"].as_u64().unwrap_or(0);
         std::fs::create_dir_all(&self.dir)?;
         let path = self.dir.join(&want);
-        if std::fs::metadata(&path).map(|m| m.len()).ok() != Some(size) || size == 0 {
+        let already_valid = std::fs::metadata(&path).map(|m| m.len()).ok() == Some(size)
+            && size > 0
+            && file_sha256(&path).ok().as_deref() == Some(expected_sha256.as_str());
+        if !already_valid {
             log::info!("update: downloading {version} ({size} bytes)");
             self.set(State::Downloading { version: version.clone(), percent: 0 });
             let mut resp = http.get(url).send().await?.error_for_status()?;
@@ -305,6 +309,11 @@ impl Updater {
             if size > 0 && got != size {
                 let _ = std::fs::remove_file(&part);
                 anyhow::bail!("download incomplete ({got} of {size} bytes)");
+            }
+            let actual_sha256 = file_sha256(&part)?;
+            if actual_sha256 != expected_sha256 {
+                let _ = std::fs::remove_file(&part);
+                anyhow::bail!("update checksum mismatch (expected {expected_sha256}, got {actual_sha256})");
             }
             std::fs::rename(&part, &path)?;
         }
@@ -328,6 +337,42 @@ impl Updater {
         log::info!("update: {version} ready at {}", ready.display());
         Ok(State::Ready { version, installer: ready })
     }
+}
+
+async fn fetch_expected_sha256(http: &reqwest::Client, release: &serde_json::Value, asset_name: &str) -> anyhow::Result<String> {
+    let assets = release["assets"].as_array().ok_or_else(|| anyhow::anyhow!("release has no assets"))?;
+    let single_name = format!("{asset_name}.sha256");
+    let sums_asset = assets
+        .iter()
+        .find(|x| x["name"] == single_name.as_str())
+        .or_else(|| assets.iter().find(|x| matches!(x["name"].as_str(), Some("SHA256SUMS.txt" | "SHA256SUMS" | "sha256sums.txt"))))
+        .ok_or_else(|| anyhow::anyhow!("release has no SHA-256 checksum file for {asset_name}"))?;
+    let url = sums_asset["browser_download_url"].as_str().ok_or_else(|| anyhow::anyhow!("checksum asset has no URL"))?;
+    let body = http.get(url).send().await?.error_for_status()?.text().await?;
+    for line in body.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(hash) = parts.next() else { continue };
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        match parts.next().map(|n| n.trim_start_matches('*')) {
+            Some(name) if name == asset_name => return Ok(hash.to_ascii_lowercase()),
+            None if sums_asset["name"] == single_name.as_str() => return Ok(hash.to_ascii_lowercase()),
+            _ => {}
+        }
+    }
+    anyhow::bail!("checksum file has no valid SHA-256 entry for {asset_name}")
+}
+
+fn file_sha256(path: &Path) -> anyhow::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut file, &mut hasher)?;
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+impl Updater {
 
     /// Run the downloaded installer silently once this process has exited, then
     /// (if `relaunch`) start the updated app.

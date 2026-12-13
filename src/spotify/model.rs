@@ -400,28 +400,6 @@ pub struct UserProfile {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SpotifyDevice {
-    pub id: Option<String>,
-    pub is_active: bool,
-    pub is_restricted: bool,
-    pub name: String,
-    #[serde(rename = "type")]
-    pub device_type: String,
-    pub volume_percent: Option<u32>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SpotifyPlaybackState {
-    pub device: Option<SpotifyDevice>,
-    pub repeat_state: Option<String>,
-    pub shuffle_state: Option<bool>,
-    pub is_playing: bool,
-    pub item: Option<SpotifyTrack>,
-    pub progress_ms: Option<u64>,
-    pub timestamp: Option<u64>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Paging<T> {
     pub items: Vec<T>,
     pub total: u64,
